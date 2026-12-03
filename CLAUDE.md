@@ -66,6 +66,13 @@ unity open "E:\HvH\hunter-v-hider"                             # launch the Edit
 
 `EndMatch` sets the `matchWinner` / `matchEndReason` NetworkVariables and then enters `MatchEnd`. Damage is ignored during `MatchEnd`. `UI/MatchResultsUI` builds its own overlay canvas at runtime (`RuntimeInitializeOnLoadMethod`), shows the result, and gives the host a button that calls `MatchManager.ReturnToLobby()`. That method revives everyone (`HealthComponent.ServerRestoreFullHealth`), resets roles to `Unassigned`, teleports players to the lobby and returns to `WaitingForPlayers`.
 
+**Lobby guard and prep timer:**
+- `StartMatch` needs `minPlayersToStart` players (default 2). It checks this with `CanStartMatch(out reason)`, and `RelayLobbyUI` uses the same check to disable the host's Start button and show the reason.
+- Entering `PrepPhase` sets `prepPhaseEndServerTime` to `ServerTime + prepPhaseDurationSeconds` (default 90). The server's `Update` starts combat when that time passes.
+- The Assassin can end prep early. `RequestStartCombatPhaseServerRpc` rejects the request from anyone who isn't the Assassin.
+- `UI/PrepTimerUI` is a runtime overlay that shows `PrepTimeRemaining` to everyone.
+- **To test solo** (single host): in Play mode, set the private `minPlayersToStart` to 1 with reflection through `script eval`. To skip waiting, move `prepPhaseEndServerTime` to a few seconds from now.
+
 Per-player networked state lives in `Player/PlayerNetworkState` (`currentRole`, `selectedWeaponID`, `isSprinting`), together with `HealthComponent` and `PlayerWeaponManager`. Player movement is client-authoritative through `ClientNetworkTransform`.
 
 ### Networking / sessions

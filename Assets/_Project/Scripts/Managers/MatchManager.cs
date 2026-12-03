@@ -100,6 +100,73 @@ namespace HunterVsHider.Managers
         // Server-only: Police count at role assignment. Lets a solo test round (no Police) avoid an instant Assassin win.
         private int roundStartPoliceCount;
 
+        [Header("Prep Phase")]
+        [Tooltip("Seconds the Assassin gets to set up before combat starts automatically. The Assassin can start combat early.")]
+        [SerializeField, Min(5f)] private float prepPhaseDurationSeconds = 90f;
+
+        [Tooltip("Server time (NetworkManager.ServerTime) at which PrepPhase ends. 0 outside PrepPhase.")]
+        public NetworkVariable<double> prepPhaseEndServerTime = new NetworkVariable<double>(
+            0d,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        public float PrepPhaseDuration => prepPhaseDurationSeconds;
+
+        /// <summary>Seconds left in PrepPhase, on any peer. 0 outside PrepPhase.</summary>
+        public float PrepTimeRemaining
+        {
+            get
+            {
+                if (currentMatchState.Value != MatchState.PrepPhase || prepPhaseEndServerTime.Value <= 0d || NetworkManager == null) return 0f;
+                return Mathf.Max(0f, (float)(prepPhaseEndServerTime.Value - NetworkManager.ServerTime.Time));
+            }
+        }
+
+        [Header("Lobby")]
+        [Tooltip("Players required before the host can start a match (1 Assassin + at least 1 Police).")]
+        [SerializeField, Min(1)] private int minPlayersToStart = 2;
+
+        public int MinPlayersToStart => minPlayersToStart;
+
+        public int ConnectedPlayerCount => NetworkManager != null && NetworkManager.IsListening ? NetworkManager.ConnectedClientsIds.Count : 0;
+
+        /// <summary>
+        /// Whether the match can start right now. On clients this reads the replicated client list,
+        /// so it is a UI hint; StartMatch re-checks it on the server.
+        /// </summary>
+        public bool CanStartMatch(out string reason)
+        {
+            if (currentMatchState.Value != MatchState.WaitingForPlayers)
+            {
+                reason = "A match is already in progress.";
+                return false;
+            }
+
+            int count = ConnectedPlayerCount;
+            if (count < minPlayersToStart)
+            {
+                reason = $"Need at least {minPlayersToStart} players to start ({count}/{minPlayersToStart}).";
+                return false;
+            }
+
+            reason = null;
+            return true;
+        }
+
+        private void Update()
+        {
+            // Server-only prep countdown: start combat automatically when time runs out.
+            if (!IsServer || !IsSpawned) return;
+            if (currentMatchState.Value != MatchState.PrepPhase || prepPhaseEndServerTime.Value <= 0d) return;
+
+            if (NetworkManager.ServerTime.Time >= prepPhaseEndServerTime.Value)
+            {
+                Debug.Log("[MatchManager] Prep timer expired -> starting CombatPhase.");
+                TransitionToCombatPhase();
+            }
+        }
+
         public event Action<int> OnMapSeedReceived;
 
         /// <summary>
@@ -468,9 +535,9 @@ namespace HunterVsHider.Managers
                 return;
             }
 
-            if (currentMatchState.Value != MatchState.WaitingForPlayers)
+            if (!CanStartMatch(out string reason))
             {
-                Debug.LogWarning($"[MatchManager] Cannot StartMatch when current state is {currentMatchState.Value}!");
+                Debug.LogWarning($"[MatchManager] Cannot StartMatch: {reason}");
                 return;
             }
 
@@ -518,10 +585,28 @@ namespace HunterVsHider.Managers
             }
         }
 
+        /// <summary>
+        /// Ready-early from a remote client. Only the Assassin may cut their own prep short.
+        /// </summary>
         [Rpc(SendTo.Server)]
-        private void RequestStartCombatPhaseServerRpc()
+        private void RequestStartCombatPhaseServerRpc(RpcParams rpcParams = default)
         {
+            ulong senderClientId = rpcParams.Receive.SenderClientId;
+            if (!IsAssassin(senderClientId))
+            {
+                Debug.LogWarning($"[MatchManager] Ignored early combat start from ClientId {senderClientId}: only the Assassin can end prep early.");
+                return;
+            }
+
             TransitionToCombatPhase();
+        }
+
+        private bool IsAssassin(ulong clientId)
+        {
+            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client)) return false;
+            if (client.PlayerObject == null) return false;
+            var playerState = client.PlayerObject.GetComponent<PlayerNetworkState>();
+            return playerState != null && playerState.Role == PlayerRole.Assassin;
         }
 
         [Header("Asymmetric Spawning State")]
@@ -636,6 +721,10 @@ namespace HunterVsHider.Managers
 
         private void ExecuteServerStateEntry(MatchState state)
         {
+            prepPhaseEndServerTime.Value = state == MatchState.PrepPhase
+                ? NetworkManager.ServerTime.Time + prepPhaseDurationSeconds
+                : 0d;
+
             switch (state)
             {
                 case MatchState.RoleAssignment:
