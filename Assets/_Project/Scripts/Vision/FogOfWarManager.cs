@@ -57,6 +57,12 @@ namespace HunterVsHider.Vision
         [SerializeField] private Shader stampShader;
         [SerializeField] private Shader accumulateShader;
 
+        [Header("Screen Overlay")]
+        [Tooltip("Draw the legacy FoW_ScreenDarkness quad under the Main Camera. Off by default: on-screen fog is " +
+                 "rendered by the scene's DynamicFog / FoW_PostProcessFeature pipeline, and this quad blacked out " +
+                 "the Assassin's prep god view. This manager still builds visibility data for IsPositionVisible and the minimap.")]
+        [SerializeField] private bool drawScreenDarknessOverlay = false;
+
         private RenderTexture activeVisionRT;
         private RenderTexture combinedFoWRT;
         private RenderTexture prevCombinedFoWRT;
@@ -166,7 +172,9 @@ namespace HunterVsHider.Vision
         {
             if (_instance != null && _instance != this)
             {
-                SafeDestroy(gameObject);
+                // Only remove the duplicate component. Player.prefab also carries a FogOfWarManager,
+                // so destroying the GameObject here would delete spawned network players.
+                SafeDestroy(this);
                 return;
             }
             _instance = this;
@@ -228,6 +236,13 @@ namespace HunterVsHider.Vision
             if (mainCam != null)
             {
                 mainCam.depthTextureMode |= DepthTextureMode.Depth;
+
+                if (!drawScreenDarknessOverlay)
+                {
+                    Transform staleQuad = mainCam.transform.Find("FoW_ScreenDarkness");
+                    if (staleQuad != null) staleQuad.gameObject.SetActive(false);
+                    return;
+                }
 
                 // Ensure screen-space darkness overlay quad exists under Main Camera
                 Transform existingQuad = mainCam.transform.Find("FoW_ScreenDarkness");

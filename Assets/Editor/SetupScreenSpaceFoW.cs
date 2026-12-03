@@ -7,11 +7,10 @@ namespace HunterVsHider.EditorScripts
 {
     public static class SetupScreenSpaceFoW
     {
-        [InitializeOnLoadMethod]
+        // Menu-only: previously ran automatically on Editor load and saved a FoW_ScreenDarkness quad into Tactical_Main.
+        [MenuItem("HunterVsHider/Setup Screen-Space FoW Overlay (legacy)")]
         public static void RunSetup()
         {
-            if (SessionState.GetBool("SetupScreenSpaceFoWDone", false)) return;
-            SessionState.SetBool("SetupScreenSpaceFoWDone", true);
 
             string scenePath = "Assets/_Project/Scenes/Tactical_Main.unity";
             Scene currentScene = EditorSceneManager.GetActiveScene();

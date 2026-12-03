@@ -79,3 +79,6 @@ Thumbs.db
 *.slnx
 *.csproj
 *.unityproj
+
+# Local playtest captures (unity command capture game_view)
+/Screenshots/

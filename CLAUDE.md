@@ -34,7 +34,7 @@ Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.
 - **Police:** three slots (rifle, shotgun, pistol) with raycast firearms, ammo and reloads, plus sprint.
 - **Assassin:** a melee slash and networked throwing knives.
 
-**Current state:** a gray-box prototype with placeholder shaders, synthesized SFX and target dummies. Traps, movable hiding objects, the Assassin's stealth rules and the win/match-end logic are part of the design, but they're only partly built or not built yet. Check the code before assuming any of them exist.
+**Current state:** a gray-box prototype with placeholder shaders, synthesized SFX and target dummies. Win conditions, match end and return-to-lobby are implemented (see Architecture). Traps, movable hiding objects and the Assassin's stealth rules are part of the design, but they're only partly built or not built yet. Check the code before assuming any of them exist.
 
 ## Working with the Editor (Unity CLI + Pipeline bridge)
 
@@ -59,6 +59,13 @@ unity open "E:\HvH\hunter-v-hider"                             # launch the Edit
 ### Match flow (server-authoritative)
 `Managers/MatchManager` (NetworkBehaviour singleton, `Instance` == `Singleton`) owns the game state as `NetworkVariable`s: `currentMatchState`, `selectedMapSize`, `mapGenerationSeed`. The states are `WaitingForPlayers → RoleAssignment → PrepPhase → CombatPhase → MatchEnd`. Only the server calls `SetMatchState`, which runs the entry logic for each state: a weighted roll that picks exactly one Assassin (everyone else becomes Police), then teleports for the prep and combat phases. Clients ask for changes with `[Rpc(SendTo.Server)]` calls (`RequestStartCombatPhaseServerRpc`, `SelectBreachRoomServerRpc`, `ConfirmAssassinSpawnServerRpc`, `RequestGenerateNewMapServerRpc`). Most other systems gate their behaviour on `MatchManager.CurrentState` or listen to `OnMatchStateChanged`. Examples: the Assassin god-view camera during PrepPhase, the minimap hidden until CombatPhase, and vision suppression in the lobby and prep phases.
 
+**Win conditions:** `HealthComponent` raises the server-only static event `OnAnyPlayerEliminatedServer`. `MatchManager` listens to it and to `OnClientDisconnectCallback`, then runs `EvaluateWinCondition`:
+- The Assassin is eliminated (CombatPhase) or disconnects (Prep/Combat) → Police win.
+- All Police are eliminated or disconnect → Assassin wins.
+- `roundStartPoliceCount` stops a solo test round (no Police) from ending instantly.
+
+`EndMatch` sets the `matchWinner` / `matchEndReason` NetworkVariables and then enters `MatchEnd`. Damage is ignored during `MatchEnd`. `UI/MatchResultsUI` builds its own overlay canvas at runtime (`RuntimeInitializeOnLoadMethod`), shows the result, and gives the host a button that calls `MatchManager.ReturnToLobby()`. That method revives everyone (`HealthComponent.ServerRestoreFullHealth`), resets roles to `Unassigned`, teleports players to the lobby and returns to `WaitingForPlayers`.
+
 Per-player networked state lives in `Player/PlayerNetworkState` (`currentRole`, `selectedWeaponID`, `isSprinting`), together with `HealthComponent` and `PlayerWeaponManager`. Player movement is client-authoritative through `ClientNetworkTransform`.
 
 ### Networking / sessions
@@ -76,12 +83,15 @@ Several layers work together, and some of them came from different branches:
 - `Vision/DynamicFOV`: networked per-weapon FOV profiles (angle and distance change with the equipped weapon).
 - Shaders are in `Assets/_Project/Shaders` (stamp/accumulate/mask) and `Assets/_Project/Materials` (3-tier FoW, screen-space, minimap overlay, memory decay).
 - `Gameplay/TargetVisibility` shows or hides enemies based on `FogOfWarManager.IsPositionVisible`.
+- **What's drawn on screen comes from the scene's `FogOfWarManager` GameObject** (Camera + `FoW_PostProcessFeature` + `DynamicFog`, from the networking branch). That object has no `FogOfWarManager` *component*. The `FogOfWarManager` class is created lazily at runtime as `_FogOfWarManager` and is used only for visibility queries and the minimap mask. Its legacy `FoW_ScreenDarkness` quad is off (`drawScreenDarknessOverlay = false`) because it blacked out the Assassin's prep god view. `Player.prefab` also carries a `FogOfWarManager` component. The singleton's `Awake` removes only that duplicate component, never its GameObject.
 
 ### Weapons
 `Weapons/Weapon` is the base class. It handles ammo, reloading, audio, and three fire modes chosen by `WeaponData.weaponType`: Firearm raycast, Melee slash, and Throwable launch. Tune weapons through `WeaponData` ScriptableObjects (`Create > HunterVsHider > Weapon Data`). `Gun` is a thin legacy subclass that builds a `WeaponData` at runtime if none is assigned. `PlayerWeaponManager` handles the Police slots (rifle, shotgun, pistol). `AssassinWeaponManager` and `ThrowingKnife`/`ThrowingKnifeProjectile` cover the Assassin's networked kit. Damage goes through `IDamageable`.
 
 ### Editor tooling (`Assets/Editor`)
 Most scene setup is done in code, not by hand. Each `SetupTask*.cs` script builds or repairs part of `Tactical_Main` (NGO foundation, Relay, match zones, fog of war, minimap, loadout UI, map generator, and so on), and most have a matching `Verify …` item. They're under `Tools/Hunter v Hider/…`, `Tools/Setup Tasks/…`, and `HunterVsHider/…`. When you change a system, check whether a SetupTask script configures it. Rerunning that script may overwrite changes you made to the scene by hand.
+
+Some of these scripts still run **automatically on Editor load and save `Tactical_Main`**: `SetupTaskMainMenuUI`, `SetupTaskMiniMapUI` and `SetupTaskStagingPerimeters`, via `[InitializeOnLoad]` / `[InitializeOnLoadMethod]` + `delayCall`. After you open the Editor, check `git status` for scene changes you didn't make. The `main`-side `SetupFoWSystem`, `SetupScreenSpaceFoW` and `SetupTask25` were changed to menu-only, because they kept saving conflicting objects (`_FogOfWarManager`, the darkness quad, target dummies) into the scene. Don't make them run automatically again.
 
 ## Known pitfalls
 
@@ -90,6 +100,8 @@ Most scene setup is done in code, not by hand. Each `SetupTask*.cs` script build
   - `TargetVisibility` exists in both `Gameplay` and `Player`. The `Gameplay` one is the real one; the `Player` one is a stub.
   
   Code that imports both namespaces needs a fully qualified name or a `using X = …;` alias.
+- **Git LFS:** scenes, prefabs and `*.asset` files are stored in LFS. The `eb016a8` merge spliced two LFS pointers into one file (two `oid` lines) for `Tactical_Main.unity`, `Player.prefab` and `TagManager.asset`. LFS can't restore a spliced pointer, so the working copy silently stays stale. To check, run `git lfs fsck --pointers`, or scan for blobs that contain more than one `oid sha256:` line.
+- **Layer indices are fixed:** 6 Player, 7 Obstacle, 8 Enemy, 9 Ground, 10 Projectile, 11 VisionMask, 12 ObstacleHigh, 13 ObstacleLow. The scene, prefabs and physics matrix store these numbers.
 - That merge (`eb016a8`) concatenated several files instead of resolving them. If you hit odd duplicated members or a half-finished method, check it with `git diff eb016a8^1 eb016a8 -- <file>` and `git diff eb016a8^2 eb016a8 -- <file>`.
 - Input: `activeInputHandler` is set to *Both*. Gameplay scripts use the legacy `UnityEngine.Input` API even though `com.unity.inputsystem` is installed.
 - Many singletons find or create themselves lazily (`FindAnyObjectByType`, or by creating a GameObject). They guard against shutdown with static flags (such as `FogOfWarManager.IsShuttingDown`) and reset those flags in `[RuntimeInitializeOnLoadMethod(SubsystemRegistration)]` so they work with Enter Play Mode options. Keep this pattern when you add a new singleton.

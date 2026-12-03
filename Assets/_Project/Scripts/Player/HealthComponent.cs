@@ -44,6 +44,17 @@ namespace HunterVsHider.Player
         /// </summary>
         public event Action<float, float> OnHealthChanged;
 
+        /// <summary>
+        /// Server-only: raised once when any player is eliminated. MatchManager uses it to evaluate win conditions.
+        /// </summary>
+        public static event Action<HealthComponent> OnAnyPlayerEliminatedServer;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            OnAnyPlayerEliminatedServer = null;
+        }
+
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
@@ -97,6 +108,10 @@ namespace HunterVsHider.Player
         {
             if (!IsServer || !IsAlive.Value || amount <= 0f) return;
 
+            // The round is decided: ignore late shots and knives.
+            var matchMgr = HunterVsHider.Managers.MatchManager.Instance;
+            if (matchMgr != null && matchMgr.CurrentState == HunterVsHider.Managers.MatchState.MatchEnd) return;
+
             float newHealth = Mathf.Max(0f, CurrentHealth.Value - amount);
             CurrentHealth.Value = newHealth;
             Debug.Log($"[DAMAGE APPLIED] Target current health: {CurrentHealth.Value} HP");
@@ -108,6 +123,22 @@ namespace HunterVsHider.Player
 
                 Debug.Log($"[HealthComponent] Player ClientId {OwnerClientId} eliminated!");
                 OnDeathClientRpc();
+                OnAnyPlayerEliminatedServer?.Invoke(this);
+            }
+        }
+
+        /// <summary>
+        /// Server-only: restores full health and revives the player if they were eliminated (used when returning to the lobby).
+        /// Only flips IsAlive when it actually changes, because ApplyReviveState undoes the death tint and must not run on living players.
+        /// </summary>
+        public void ServerRestoreFullHealth()
+        {
+            if (!IsServer) return;
+
+            CurrentHealth.Value = MaxHealth.Value;
+            if (!IsAlive.Value)
+            {
+                IsAlive.Value = true;
             }
         }
 

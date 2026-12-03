@@ -17,6 +17,20 @@ namespace HunterVsHider.Managers
         MatchEnd
     }
 
+    public enum MatchWinner
+    {
+        None,
+        Police,
+        Assassin
+    }
+
+    public enum MatchEndReason
+    {
+        None,
+        Elimination,
+        Disconnect
+    }
+
     [RequireComponent(typeof(NetworkObject))]
     public class MatchManager : NetworkBehaviour
     {
@@ -64,6 +78,27 @@ namespace HunterVsHider.Managers
         );
 
         public int MapGenerationSeed => mapGenerationSeed.Value;
+
+        [Header("Match Result")]
+        [Tooltip("Winning side of the last round. Set by the server just before entering MatchEnd; None otherwise.")]
+        public NetworkVariable<MatchWinner> matchWinner = new NetworkVariable<MatchWinner>(
+            MatchWinner.None,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        [Tooltip("Why the last round ended (elimination or a team disconnecting).")]
+        public NetworkVariable<MatchEndReason> matchEndReason = new NetworkVariable<MatchEndReason>(
+            MatchEndReason.None,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        public MatchWinner Winner => matchWinner.Value;
+        public MatchEndReason EndReason => matchEndReason.Value;
+
+        // Server-only: Police count at role assignment. Lets a solo test round (no Police) avoid an instant Assassin win.
+        private int roundStartPoliceCount;
 
         public event Action<int> OnMapSeedReceived;
 
@@ -199,6 +234,12 @@ namespace HunterVsHider.Managers
             currentMatchState.OnValueChanged += HandleMatchStateChanged;
             mapGenerationSeed.OnValueChanged += HandleMapSeedChanged;
 
+            if (IsServer)
+            {
+                HealthComponent.OnAnyPlayerEliminatedServer += HandlePlayerEliminatedServer;
+                NetworkManager.OnClientDisconnectCallback += HandleClientDisconnectedServer;
+            }
+
             // Process initial state immediately (crucial for late-joining clients)
             HandleMatchStateChanged(MatchState.WaitingForPlayers, currentMatchState.Value);
 
@@ -215,6 +256,154 @@ namespace HunterVsHider.Managers
             base.OnNetworkDespawn();
             currentMatchState.OnValueChanged -= HandleMatchStateChanged;
             mapGenerationSeed.OnValueChanged -= HandleMapSeedChanged;
+
+            HealthComponent.OnAnyPlayerEliminatedServer -= HandlePlayerEliminatedServer;
+            if (NetworkManager != null)
+            {
+                NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnectedServer;
+            }
+        }
+
+        // ───────────────────────────── Win conditions ─────────────────────────────
+
+        private void HandlePlayerEliminatedServer(HealthComponent eliminated)
+        {
+            if (!IsServer) return;
+            EvaluateWinCondition(null, MatchEndReason.Elimination);
+        }
+
+        private void HandleClientDisconnectedServer(ulong clientId)
+        {
+            if (!IsServer) return;
+            EvaluateWinCondition(clientId, MatchEndReason.Disconnect);
+        }
+
+        /// <summary>
+        /// Server-only. Ends the round when a whole team is gone:
+        /// - Assassin eliminated or disconnected -> Police win.
+        /// - Every Police eliminated or disconnected -> Assassin wins.
+        /// Disconnects count during PrepPhase too; eliminations only matter in CombatPhase.
+        /// </summary>
+        /// <param name="excludeClientId">A client that is disconnecting and may still be listed as connected.</param>
+        private void EvaluateWinCondition(ulong? excludeClientId, MatchEndReason trigger)
+        {
+            if (!IsServer) return;
+
+            MatchState state = currentMatchState.Value;
+            bool roundInProgress = state == MatchState.PrepPhase || state == MatchState.CombatPhase;
+            if (!roundInProgress) return;
+            if (trigger == MatchEndReason.Elimination && state != MatchState.CombatPhase) return;
+
+            CountTeams(excludeClientId, out int policeTotal, out int policeAlive, out int assassinTotal, out int assassinAlive);
+
+            if (assassinTotal == 0)
+            {
+                EndMatch(MatchWinner.Police, MatchEndReason.Disconnect);
+            }
+            else if (roundStartPoliceCount > 0 && policeTotal == 0)
+            {
+                EndMatch(MatchWinner.Assassin, MatchEndReason.Disconnect);
+            }
+            else if (state == MatchState.CombatPhase && assassinAlive == 0)
+            {
+                EndMatch(MatchWinner.Police, trigger);
+            }
+            else if (state == MatchState.CombatPhase && policeTotal > 0 && policeAlive == 0)
+            {
+                EndMatch(MatchWinner.Assassin, trigger);
+            }
+        }
+
+        private void CountTeams(ulong? excludeClientId, out int policeTotal, out int policeAlive, out int assassinTotal, out int assassinAlive)
+        {
+            policeTotal = policeAlive = assassinTotal = assassinAlive = 0;
+            if (NetworkManager.Singleton == null) return;
+
+            foreach (var clientPair in NetworkManager.Singleton.ConnectedClients)
+            {
+                if (excludeClientId.HasValue && clientPair.Key == excludeClientId.Value) continue;
+
+                var playerObj = clientPair.Value.PlayerObject;
+                if (playerObj == null) continue;
+
+                var playerState = playerObj.GetComponent<PlayerNetworkState>();
+                if (playerState == null) continue;
+
+                var health = playerObj.GetComponent<HealthComponent>();
+                bool alive = health == null || health.IsAlive.Value;
+
+                if (playerState.Role == PlayerRole.Police)
+                {
+                    policeTotal++;
+                    if (alive) policeAlive++;
+                }
+                else if (playerState.Role == PlayerRole.Assassin)
+                {
+                    assassinTotal++;
+                    if (alive) assassinAlive++;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Server-only. Records the result, then enters MatchEnd. The result is written before the state
+        /// so clients reacting to MatchEnd already have the winner.
+        /// </summary>
+        public void EndMatch(MatchWinner winner, MatchEndReason reason)
+        {
+            if (!IsServer) return;
+            if (currentMatchState.Value == MatchState.MatchEnd) return;
+
+            matchWinner.Value = winner;
+            matchEndReason.Value = reason;
+            Debug.Log($"[MatchManager] Match over -> Winner: {winner}, Reason: {reason}");
+            SetMatchState(MatchState.MatchEnd);
+        }
+
+        /// <summary>
+        /// Host-only. Resets every player (role, health, position) and returns everyone to the lobby for another round.
+        /// </summary>
+        public void ReturnToLobby()
+        {
+            if (!IsServer)
+            {
+                Debug.LogWarning("[MatchManager] Only the Host can return the match to the lobby.");
+                return;
+            }
+
+            FindZoneReferencesIfNull();
+            Vector3 lobbyPos = zoneLobby != null ? zoneLobby.position : new Vector3(1000f, 0f, 0f);
+
+            int index = 0;
+            if (NetworkManager.Singleton != null)
+            {
+                foreach (var clientPair in NetworkManager.Singleton.ConnectedClients)
+                {
+                    var playerObj = clientPair.Value.PlayerObject;
+                    if (playerObj == null) continue;
+
+                    var health = playerObj.GetComponent<HealthComponent>();
+                    if (health != null) health.ServerRestoreFullHealth();
+
+                    var playerState = playerObj.GetComponent<PlayerNetworkState>();
+                    if (playerState == null) continue;
+
+                    playerState.ServerAssignRole(PlayerRole.Unassigned);
+
+                    float offsetX = (index % 4) * 2.5f - 3.75f;
+                    float offsetZ = (index / 4) * 2.5f - 2f;
+                    playerState.ServerTeleport(lobbyPos + new Vector3(offsetX, 1f, offsetZ), Quaternion.identity);
+                    index++;
+                }
+            }
+
+            assassinCustomSpawnPosition = Vector3.zero;
+            roundStartPoliceCount = 0;
+            matchWinner.Value = MatchWinner.None;
+            matchEndReason.Value = MatchEndReason.None;
+
+            Debug.Log("[MatchManager] Returning all players to the lobby.");
+            SetMatchState(MatchState.WaitingForPlayers);
         }
 
         private void HandleMapSeedChanged(int previousSeed, int newSeed)
@@ -506,6 +695,10 @@ namespace HunterVsHider.Managers
             int assassinIndex = UnityEngine.Random.Range(0, connectedPlayers.Count);
 
             Debug.Log($"[MatchManager] RoleAssignment -> Total Players: {connectedPlayers.Count}, Selected Assassin Index: {assassinIndex}");
+
+            roundStartPoliceCount = connectedPlayers.Count - 1;
+            matchWinner.Value = MatchWinner.None;
+            matchEndReason.Value = MatchEndReason.None;
 
             for (int i = 0; i < connectedPlayers.Count; i++)
             {
