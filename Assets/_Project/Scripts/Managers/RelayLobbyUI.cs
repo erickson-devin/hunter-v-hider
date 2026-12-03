@@ -428,10 +428,13 @@ namespace HunterVsHider.Managers
         {
             bool isHost = NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
 
-            // Configure Start Match Button based on role
+            string startBlockedReason = null;
+            bool canStart = MatchManager.Instance != null && MatchManager.Instance.CanStartMatch(out startBlockedReason);
+
+            // Configure Start Match Button based on role and the lobby minimum
             if (buttonStartMatch != null)
             {
-                buttonStartMatch.interactable = isHost;
+                buttonStartMatch.interactable = isHost && canStart;
                 var btnText = buttonStartMatch.GetComponentInChildren<TMP_Text>();
                 if (btnText == null)
                 {
@@ -456,13 +459,15 @@ namespace HunterVsHider.Managers
             // Update connected players list
             if (txtConnectedPlayers != null && NetworkManager.Singleton != null)
             {
-                int count = NetworkManager.Singleton.ConnectedClients.Count;
+                // ConnectedClientsIds works on clients too; ConnectedClients is server-only.
+                var clientIds = NetworkManager.Singleton.ConnectedClientsIds;
+                int count = clientIds.Count;
+                int minPlayers = MatchManager.Instance != null ? MatchManager.Instance.MinPlayersToStart : 2;
                 StringBuilder sb = new StringBuilder();
-                sb.AppendLine($"<b>Connected Players ({count}):</b>");
+                sb.AppendLine($"<b>Connected Players ({count}/{minPlayers} needed):</b>");
 
-                foreach (var client in NetworkManager.Singleton.ConnectedClients)
+                foreach (ulong clientId in clientIds)
                 {
-                    ulong clientId = client.Key;
                     bool isLocal = clientId == NetworkManager.Singleton.LocalClientId;
                     string tag = isLocal ? " (You)" : "";
                     string roleStr = clientId == 0 ? " [Host]" : " [Client]";
@@ -474,9 +479,16 @@ namespace HunterVsHider.Managers
 
             if (txtWaitingStatus != null && !txtWaitingStatus.text.Contains("Copied"))
             {
-                txtWaitingStatus.text = isHost
-                    ? "Gather players in Zone_Lobby. Select Map Size and click 'Start Match' when ready."
-                    : "Joined lobby. Waiting for Host to start match...";
+                if (!canStart && !string.IsNullOrEmpty(startBlockedReason))
+                {
+                    txtWaitingStatus.text = $"<color=#FFCC55>{startBlockedReason}</color>";
+                }
+                else
+                {
+                    txtWaitingStatus.text = isHost
+                        ? "Gather players in Zone_Lobby. Select Map Size and click 'Start Match' when ready."
+                        : "Joined lobby. Waiting for Host to start match...";
+                }
             }
         }
 
