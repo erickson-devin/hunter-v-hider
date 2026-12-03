@@ -55,6 +55,11 @@ namespace HunterVsHider.Player
             OnAnyPlayerEliminatedServer = null;
         }
 
+        // Local presentation state. Death arrives twice (the ClientRpc and the IsAlive change), so it must apply once.
+        private bool deathStateApplied;
+        private readonly System.Collections.Generic.Dictionary<Renderer, Color> originalColors =
+            new System.Collections.Generic.Dictionary<Renderer, Color>();
+
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
@@ -67,12 +72,19 @@ namespace HunterVsHider.Player
                 CurrentHealth.Value = MaxHealth.Value;
                 IsAlive.Value = true;
             }
+            else if (!IsAlive.Value)
+            {
+                // Late joiner: OnValueChanged does not fire for the initial value.
+                ApplyDeathState();
+            }
         }
 
         public override void OnNetworkDespawn()
         {
             CurrentHealth.OnValueChanged -= HandleHealthValueChanged;
             IsAlive.OnValueChanged -= HandleAliveValueChanged;
+            deathStateApplied = false;
+            originalColors.Clear();
             base.OnNetworkDespawn();
         }
 
@@ -108,9 +120,10 @@ namespace HunterVsHider.Player
         {
             if (!IsServer || !IsAlive.Value || amount <= 0f) return;
 
-            // The round is decided: ignore late shots and knives.
+            // Players can only be hurt during combat. Win conditions are only evaluated there, so a kill in the
+            // lobby or prep phase would leave someone dead for the whole round with no way for it to end.
             var matchMgr = HunterVsHider.Managers.MatchManager.Instance;
-            if (matchMgr != null && matchMgr.CurrentState == HunterVsHider.Managers.MatchState.MatchEnd) return;
+            if (matchMgr != null && matchMgr.CurrentState != HunterVsHider.Managers.MatchState.CombatPhase) return;
 
             float newHealth = Mathf.Max(0f, CurrentHealth.Value - amount);
             CurrentHealth.Value = newHealth;
@@ -164,6 +177,9 @@ namespace HunterVsHider.Player
 
         public void ApplyDeathState()
         {
+            if (deathStateApplied) return;
+            deathStateApplied = true;
+
             // 1. Disable local movement inputs
             var playerMovement = GetComponent<PlayerMovement>();
             if (playerMovement != null)
@@ -185,14 +201,28 @@ namespace HunterVsHider.Player
                 weaponManager.HideAllWeaponVisuals();
             }
 
-            // 3. Disable main character collider so dead entities do not block bullets or movement
+            // 3. Freeze the body where it died. The collider is about to go, and a dynamic Rigidbody
+            //    without one falls through the floor (the owner then syncs that fall to everyone).
+            var rb = GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                }
+                rb.isKinematic = true;
+            }
+
+            // 4. Disable main character collider so dead entities do not block bullets or movement
             var playerCollider = GetComponent<Collider>();
             if (playerCollider != null)
             {
                 playerCollider.enabled = false;
             }
 
-            // 4. Set local character visual mesh opacity/alpha to 30% translucent to indicate elimination
+            // 5. Dim the character to indicate elimination, remembering the original colours for revive
+            originalColors.Clear();
             var renderers = GetComponentsInChildren<Renderer>(true);
             foreach (var r in renderers)
             {
@@ -201,6 +231,7 @@ namespace HunterVsHider.Player
                 if (r.material.HasProperty("_Color"))
                 {
                     Color c = r.material.color;
+                    originalColors[r] = c;
                     r.material.color = new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.3f);
                 }
             }
@@ -210,6 +241,9 @@ namespace HunterVsHider.Player
 
         public void ApplyReviveState()
         {
+            if (!deathStateApplied) return;
+            deathStateApplied = false;
+
             var playerMovement = GetComponent<PlayerMovement>();
             if (playerMovement != null)
             {
@@ -236,24 +270,26 @@ namespace HunterVsHider.Player
             var cc = GetComponent<CharacterController>();
             if (cc != null) cc.enabled = true;
 
+            // Only the owner simulates physics; remote clones stay kinematic (see PlayerMovement.OnNetworkSpawn).
             var rb = GetComponent<Rigidbody>();
             if (rb != null)
             {
-                rb.isKinematic = false;
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
-            }
-
-            var renderers = GetComponentsInChildren<Renderer>(true);
-            foreach (var r in renderers)
-            {
-                if (r == null || r.material == null) continue;
-                if (r.material.HasProperty("_Color"))
+                rb.isKinematic = !IsOwner;
+                if (!rb.isKinematic)
                 {
-                    Color c = r.material.color;
-                    r.material.color = new Color(Mathf.Min(1f, c.r / 0.3f), Mathf.Min(1f, c.g / 0.3f), Mathf.Min(1f, c.b / 0.3f), 1f);
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
                 }
             }
+
+            foreach (var pair in originalColors)
+            {
+                if (pair.Key != null && pair.Key.material != null && pair.Key.material.HasProperty("_Color"))
+                {
+                    pair.Key.material.color = pair.Value;
+                }
+            }
+            originalColors.Clear();
         }
     }
 }

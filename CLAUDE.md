@@ -84,7 +84,14 @@ Small fixes don't need any of this: edit, `/verify`, done. Multi-client behaviou
 - All Police are eliminated or disconnect → Assassin wins.
 - `roundStartPoliceCount` stops a solo test round (no Police) from ending instantly.
 
-`EndMatch` sets the `matchWinner` / `matchEndReason` NetworkVariables and then enters `MatchEnd`. Damage is ignored during `MatchEnd`. `UI/MatchResultsUI` builds its own overlay canvas at runtime (`RuntimeInitializeOnLoadMethod`), shows the result, and gives the host a button that calls `MatchManager.ReturnToLobby()`. That method revives everyone (`HealthComponent.ServerRestoreFullHealth`), resets roles to `Unassigned`, teleports players to the lobby and returns to `WaitingForPlayers`.
+`EndMatch` sets the `matchWinner` / `matchEndReason` NetworkVariables and then enters `MatchEnd`. Players only take damage during `CombatPhase` (`HealthComponent.ApplyDamageServerSide` rejects it in every other state). `UI/MatchResultsUI` builds its own overlay canvas at runtime (`RuntimeInitializeOnLoadMethod`), shows the result, and gives the host a button that calls `MatchManager.ReturnToLobby()`. That method revives everyone (`HealthComponent.ServerRestoreFullHealth`), resets roles to `Unassigned`, teleports players to the lobby and returns to `WaitingForPlayers`.
+
+**Death and spectating:**
+- `HealthComponent.ApplyDeathState` freezes the body (kinematic Rigidbody) before disabling its collider, dims it, and disables movement and weapons. It is idempotent, because death arrives twice (the ClientRpc and the `IsAlive` change). `ApplyReviveState` restores the cached colours and makes the Rigidbody dynamic only for the owner.
+- `Player/SpectatorController` is a local-only runtime singleton with its own overlay (`Canvas_Spectator`). While the local player is dead in `CombatPhase` it follows a living player of the same role (LMB next, RMB previous) and calls `PlayerVisibilityManager.SetLocalViewpoint`.
+- `PlayerVisibilityManager.SetLocalViewpoint(teammate)` makes this client see through that teammate: the clone's `DynamicFOV` runs locally (`SetSpectatedLocally`), the local player's own is switched off (`SetLocalVisionOverridden`), and enemy visibility is computed from the teammate. `null` restores own vision. Nothing here is networked.
+- A spectator never sees more than the teammate does. The minimap and `PlayerHUD` still follow the dead local player.
+- **Not yet tested with real clients.** A solo host is the Assassin, whose death ends the match, so spectating can't be reached solo.
 
 **Lobby guard and prep timer:**
 - `StartMatch` needs `minPlayersToStart` players (default 2). It checks this with `CanStartMatch(out reason)`, and `RelayLobbyUI` uses the same check to disable the host's Start button and show the reason.
