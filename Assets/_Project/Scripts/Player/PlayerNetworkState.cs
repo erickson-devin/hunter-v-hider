@@ -61,6 +61,9 @@ namespace HunterVsHider.Player
             // Print synchronization details
             Debug.Log($"[PlayerNetworkState] OnNetworkSpawn -> ClientId: {OwnerClientId}, IsLocalPlayer: {IsLocalPlayer}, IsServer: {IsServer}, Role: {currentRole.Value}, WeaponID: {selectedWeaponID.Value}");
 
+            // Swap the placeholder capsule for the top-down character sprite.
+            PlayerSpriteVisual.Ensure(gameObject);
+
             // Configure local camera follow
             if (IsLocalPlayer)
             {
@@ -425,6 +428,8 @@ namespace HunterVsHider.Player
             {
                 var mr = r.GetComponent<MeshRenderer>();
                 if (mr != null) mr.enabled = false;
+                var rm = r.Find("Rifle_Mesh");
+                if (rm != null && rm.GetComponent<MeshRenderer>() != null) rm.GetComponent<MeshRenderer>().enabled = false;
             }
             Transform s = weaponHolder.Find("Gun_Shotgun");
             if (s != null)
@@ -489,6 +494,10 @@ namespace HunterVsHider.Player
             }
         }
 
+        // Shared by every player so a weapon swap does not allocate a new material each time.
+        private static readonly System.Collections.Generic.Dictionary<string, Material> runtimeColorMaterials =
+            new System.Collections.Generic.Dictionary<string, Material>();
+
         private Material GetOrCreateColorMaterial(string matName, Color color)
         {
             string path = $"Assets/_Project/Materials/{matName}.mat";
@@ -497,12 +506,25 @@ namespace HunterVsHider.Player
             mat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(path);
             #endif
 
+            // No render pipeline asset is assigned, so the Built-in pipeline is what actually renders,
+            // and URP shaders (which the Mat_Weapon_* assets use) draw magenta under it.
+            bool builtInPipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline == null;
+            if (mat != null && builtInPipeline && mat.shader != null &&
+                mat.shader.name.StartsWith("Universal Render Pipeline"))
+            {
+                mat = null;
+            }
+
             if (mat == null)
             {
-                Shader standardShader = Shader.Find("Universal Render Pipeline/Lit");
-                if (standardShader == null) standardShader = Shader.Find("Standard");
-                mat = new Material(standardShader);
-                mat.color = color;
+                if (!runtimeColorMaterials.TryGetValue(matName, out mat) || mat == null)
+                {
+                    Shader shader = builtInPipeline ? Shader.Find("Standard") : Shader.Find("Universal Render Pipeline/Lit");
+                    if (shader == null) shader = Shader.Find("Standard");
+                    mat = new Material(shader) { name = matName };
+                    mat.color = color;
+                    runtimeColorMaterials[matName] = mat;
+                }
             }
             return mat;
         }

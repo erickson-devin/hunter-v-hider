@@ -226,7 +226,8 @@ namespace HunterVsHider.Player
             var renderers = GetComponentsInChildren<Renderer>(true);
             foreach (var r in renderers)
             {
-                if (r == null || r.material == null) continue;
+                // The character sprite shows death with its own "down" pose (PlayerSpriteVisual).
+                if (r == null || r is SpriteRenderer || r.material == null) continue;
 
                 if (r.material.HasProperty("_Color"))
                 {
