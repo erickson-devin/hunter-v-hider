@@ -54,6 +54,26 @@ unity open "E:\HvH\hunter-v-hider"                             # launch the Edit
 - **Tests:** there are none. `com.unity.test-framework` is installed but has no test assemblies. Verification is done by the `Verify …` Editor menu items (see below) and by Play mode.
 - **Multiplayer testing:** ParrelSync (`com.veriorpies.parrelsync`) runs clone Editors. `Assets/Editor/ParrelSyncSuppressor.cs` stops clones from saving assets or scenes. Never make changes from inside a clone.
 
+## Claude orchestration (`.claude/`)
+
+Feature work is run by one orchestrating session that delegates to project subagents. The shape follows from one constraint: **there is one checkout and one Unity Editor.** Code-writing agents can run in parallel only on file lists that don't overlap. Anything that drives the Editor runs one at a time, and never while code is still being written. Don't use git worktrees for parallel work here (no `Library/`, the Editor can't open them, and LFS scenes/prefabs can't be merged).
+
+**Subagents** (`.claude/agents/`):
+- `gameplay-coder`: implements one lane of C# from a brief that names the files it owns. No shell, no Editor, no commits.
+- `unity-verifier`: owns the Editor. Recompiles, reads the console, runs a solo round, and reports pass / fail / not verified. Never edits source.
+- `netcode-reviewer`: read-only review of a diff for authority, RPC validation, lifecycle and determinism bugs that a single host hides.
+- `scene-wrangler`: scene, prefab and asset changes through the Editor bridge or SetupTask scripts, never by editing YAML.
+
+**Skills** (`.claude/skills/`):
+- `/build-feature <what>`: the playbook. Scope → write the shared contract → parallel coder lanes → verify → netcode review → hand back with a "needs real clients" list.
+- `/verify`: compile + console check. This is the stand-in for a test suite; run it after every C# change.
+- `/playtest-solo`: the exact commands for a single-host round (direct `StartHost`, lobby-guard override, prep-timer skip, cleanup).
+- `/open-pr`: commit, LFS pointer check, push, PR through the GitHub MCP tools (`gh` isn't installed). User-invoked only.
+
+**Guards:** `.claude/settings.json` pre-approves the read-only Unity CLI and git commands, and a `PreToolUse` hook asks before any hand-edit of a `.unity` or `.prefab` file. `.claude/scripts/check-lfs-pointers.sh` fails on spliced or non-pointer LFS files; run it before every commit that stages a scene, prefab or `.asset`.
+
+Small fixes don't need any of this: edit, `/verify`, done. Multi-client behaviour can't be proven by these agents. It needs a ParrelSync session, so every feature report ends with what is still unverified.
+
 ## Architecture
 
 ### Match flow (server-authoritative)
