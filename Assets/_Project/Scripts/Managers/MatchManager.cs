@@ -32,7 +32,7 @@ namespace HunterVsHider.Managers
     }
 
     [RequireComponent(typeof(NetworkObject))]
-    public class MatchManager : NetworkBehaviour
+    public partial class MatchManager : NetworkBehaviour
     {
         public static MatchManager Instance { get; private set; }
         public static MatchManager Singleton => Instance;
@@ -131,6 +131,29 @@ namespace HunterVsHider.Managers
 
         public int ConnectedPlayerCount => NetworkManager != null && NetworkManager.IsListening ? NetworkManager.ConnectedClientsIds.Count : 0;
 
+        [Tooltip("How many Assassins the host asked for. The round uses EffectiveAssassinCount, which caps it at half the players.")]
+        public NetworkVariable<int> requestedAssassinCount = new NetworkVariable<int>(
+            1,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        public const int MaxAssassins = 5;
+
+        /// <summary>Most Assassins a lobby of this size may have: half the players, at least one.</summary>
+        public static int MaxAssassinsFor(int playerCount) => Mathf.Clamp(playerCount / 2, 1, MaxAssassins);
+
+        /// <summary>Assassins the next round will have with the players connected right now.</summary>
+        public int EffectiveAssassinCount => Mathf.Clamp(requestedAssassinCount.Value, 1, MaxAssassinsFor(ConnectedPlayerCount));
+
+        /// <summary>Host-only lobby setting. Stored as asked (1..MaxAssassins) and capped against the player count when the round starts.</summary>
+        public void ServerSetAssassinCount(int count)
+        {
+            if (!IsServer) return;
+            if (currentMatchState.Value != MatchState.WaitingForPlayers) return;
+            requestedAssassinCount.Value = Mathf.Clamp(count, 1, MaxAssassins);
+        }
+
         /// <summary>
         /// Whether the match can start right now. On clients this reads the replicated client list,
         /// so it is a UI hint; StartMatch re-checks it on the server.
@@ -156,8 +179,13 @@ namespace HunterVsHider.Managers
 
         private void Update()
         {
-            // Server-only prep countdown: start combat automatically when time runs out.
             if (!IsServer || !IsSpawned) return;
+
+            TrapsServerTick();
+            PropsServerTick();
+            NoiseServerTick();
+
+            // Server-only prep countdown: start combat automatically when time runs out.
             if (currentMatchState.Value != MatchState.PrepPhase || prepPhaseEndServerTime.Value <= 0d) return;
 
             if (NetworkManager.ServerTime.Time >= prepPhaseEndServerTime.Value)
@@ -206,6 +234,10 @@ namespace HunterVsHider.Managers
                 newSeed = UnityEngine.Random.Range(1, 999999);
             } while (newSeed == current);
 
+            // Spawn spots were picked on the old map. (Traps and cover reset themselves on the seed change.)
+            assassinCustomSpawns.Clear();
+            assassinsReadyEarly.Clear();
+
             mapGenerationSeed.Value = newSeed;
             Debug.Log($"[MatchManager] Server generated new map seed: {newSeed}");
         }
@@ -226,8 +258,11 @@ namespace HunterVsHider.Managers
         }
 
         [Rpc(SendTo.Server)]
-        private void RequestGenerateNewMapServerRpc()
+        private void RequestGenerateNewMapServerRpc(RpcParams rpcParams = default)
         {
+            // Only an Assassin, and only while they are setting up. Anything else would let any client
+            // swap the map under a running round.
+            if (currentMatchState.Value != MatchState.PrepPhase || !IsAssassin(rpcParams.Receive.SenderClientId)) return;
             CmdGenerateNewMap();
         }
 
@@ -249,6 +284,10 @@ namespace HunterVsHider.Managers
 
             PurgeLegacyPrototypeDummies();
             FindZoneReferencesIfNull();
+
+            TrapsAwake();
+            PropsAwake();
+            NoiseAwake();
         }
 
         private void Start()
@@ -307,6 +346,10 @@ namespace HunterVsHider.Managers
                 NetworkManager.OnClientDisconnectCallback += HandleClientDisconnectedServer;
             }
 
+            TrapsNetworkSpawn();
+            PropsNetworkSpawn();
+            NoiseNetworkSpawn();
+
             // Process initial state immediately (crucial for late-joining clients)
             HandleMatchStateChanged(MatchState.WaitingForPlayers, currentMatchState.Value);
 
@@ -321,6 +364,9 @@ namespace HunterVsHider.Managers
         public override void OnNetworkDespawn()
         {
             base.OnNetworkDespawn();
+            TrapsNetworkDespawn();
+            PropsNetworkDespawn();
+            NoiseNetworkDespawn();
             currentMatchState.OnValueChanged -= HandleMatchStateChanged;
             mapGenerationSeed.OnValueChanged -= HandleMapSeedChanged;
 
@@ -342,13 +388,20 @@ namespace HunterVsHider.Managers
         private void HandleClientDisconnectedServer(ulong clientId)
         {
             if (!IsServer) return;
+
+            assassinsReadyEarly.Remove(clientId);
+            assassinCustomSpawns.Remove(clientId);
+
             EvaluateWinCondition(clientId, MatchEndReason.Disconnect);
+
+            // The Assassins who are left may all be ready already.
+            ServerMarkAssassinReady(null, clientId);
         }
 
         /// <summary>
         /// Server-only. Ends the round when a whole team is gone:
-        /// - Assassin eliminated or disconnected -> Police win.
-        /// - Every Police eliminated or disconnected -> Assassin wins.
+        /// - Every Assassin eliminated or disconnected -> Police win.
+        /// - Every Police eliminated or disconnected -> Assassins win.
         /// Disconnects count during PrepPhase too; eliminations only matter in CombatPhase.
         /// </summary>
         /// <param name="excludeClientId">A client that is disconnecting and may still be listed as connected.</param>
@@ -464,7 +517,7 @@ namespace HunterVsHider.Managers
                 }
             }
 
-            assassinCustomSpawnPosition = Vector3.zero;
+            assassinCustomSpawns.Clear();
             roundStartPoliceCount = 0;
             matchWinner.Value = MatchWinner.None;
             matchEndReason.Value = MatchEndReason.None;
@@ -577,7 +630,7 @@ namespace HunterVsHider.Managers
         {
             if (IsServer)
             {
-                TransitionToCombatPhase();
+                ServerMarkAssassinReady(NetworkManager.LocalClientId, null);
             }
             else
             {
@@ -586,20 +639,101 @@ namespace HunterVsHider.Managers
         }
 
         /// <summary>
-        /// Ready-early from a remote client. Only the Assassin may cut their own prep short.
+        /// Ready-early from a remote client. Only an Assassin may cut prep short. With several Assassins
+        /// every one of them has to ask before prep ends early.
         /// </summary>
         [Rpc(SendTo.Server)]
         private void RequestStartCombatPhaseServerRpc(RpcParams rpcParams = default)
         {
-            ulong senderClientId = rpcParams.Receive.SenderClientId;
-            if (!IsAssassin(senderClientId))
+            ServerMarkAssassinReady(rpcParams.Receive.SenderClientId, null);
+        }
+
+        /// <summary>
+        /// Server-only. Records that an Assassin wants to start, and starts combat once every Assassin
+        /// still in the game has asked. Pass <paramref name="readyClientId"/> null to only re-check, and
+        /// <paramref name="leavingClientId"/> for a client that is disconnecting and may still be listed.
+        /// </summary>
+        private void ServerMarkAssassinReady(ulong? readyClientId, ulong? leavingClientId)
+        {
+            if (!IsServer || currentMatchState.Value != MatchState.PrepPhase) return;
+
+            if (readyClientId.HasValue)
             {
-                Debug.LogWarning($"[MatchManager] Ignored early combat start from ClientId {senderClientId}: only the Assassin can end prep early.");
-                return;
+                if (!IsAssassin(readyClientId.Value))
+                {
+                    Debug.LogWarning($"[MatchManager] Ignored early combat start from ClientId {readyClientId.Value}: only an Assassin can end prep early.");
+                    return;
+                }
+                assassinsReadyEarly.Add(readyClientId.Value);
             }
 
-            TransitionToCombatPhase();
+            if (assassinsReadyEarly.Count == 0) return;
+
+            GetClientsWithRole(PlayerRole.Assassin, roleClientBuffer);
+            int remaining = 0;
+            for (int i = 0; i < roleClientBuffer.Count; i++)
+            {
+                if (leavingClientId.HasValue && roleClientBuffer[i] == leavingClientId.Value) continue;
+                remaining++;
+                if (!assassinsReadyEarly.Contains(roleClientBuffer[i]))
+                {
+                    Debug.Log("[MatchManager] Waiting for the other Assassins before ending prep early.");
+                    return;
+                }
+            }
+
+            if (remaining > 0) TransitionToCombatPhase();
         }
+
+        private readonly HashSet<ulong> assassinsReadyEarly = new HashSet<ulong>();
+        private readonly List<ulong> roleClientBuffer = new List<ulong>();
+
+        /// <summary>
+        /// Server-only. Fills <paramref name="into"/> with the connected clients that hold a role, in ascending
+        /// client-id order. Feature code uses it to aim RPCs at one team:
+        /// <c>RpcTarget.Group(list, RpcTargetUse.Temp)</c>. Check the list is not empty first.
+        /// </summary>
+        private void GetClientsWithRole(PlayerRole role, List<ulong> into)
+        {
+            into.Clear();
+            if (NetworkManager.Singleton == null) return;
+
+            foreach (var clientPair in NetworkManager.Singleton.ConnectedClients)
+            {
+                var playerObj = clientPair.Value.PlayerObject;
+                if (playerObj == null) continue;
+                var playerState = playerObj.GetComponent<PlayerNetworkState>();
+                if (playerState != null && playerState.Role == role) into.Add(clientPair.Key);
+            }
+            into.Sort();
+        }
+
+        /// <summary>Server-only. The player object of a connected client, or null.</summary>
+        private PlayerNetworkState GetPlayerState(ulong clientId)
+        {
+            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client)) return null;
+            return client.PlayerObject != null ? client.PlayerObject.GetComponent<PlayerNetworkState>() : null;
+        }
+
+        // Hooks for the feature partials (MatchManager.Traps.cs, .Props.cs, .Noise.cs). A partial that does
+        // not implement one costs nothing. The Server* hooks only run on the server.
+        partial void TrapsAwake();
+        partial void TrapsNetworkSpawn();
+        partial void TrapsNetworkDespawn();
+        partial void TrapsServerTick();
+        partial void TrapsServerStateEntered(MatchState state);
+
+        partial void PropsAwake();
+        partial void PropsNetworkSpawn();
+        partial void PropsNetworkDespawn();
+        partial void PropsServerTick();
+        partial void PropsServerStateEntered(MatchState state);
+
+        partial void NoiseAwake();
+        partial void NoiseNetworkSpawn();
+        partial void NoiseNetworkDespawn();
+        partial void NoiseServerTick();
+        partial void NoiseServerStateEntered(MatchState state);
 
         private bool IsAssassin(ulong clientId)
         {
@@ -613,7 +747,7 @@ namespace HunterVsHider.Managers
         private readonly Dictionary<int, List<ulong>> roomToPlayersMap = new Dictionary<int, List<ulong>>();
         private readonly Dictionary<ulong, int> playerToSlotMap = new Dictionary<ulong, int>();
         private readonly Dictionary<ulong, int> policeSelectedBreachRooms = new Dictionary<ulong, int>();
-        private Vector3 assassinCustomSpawnPosition = Vector3.zero;
+        private readonly Dictionary<ulong, Vector3> assassinCustomSpawns = new Dictionary<ulong, Vector3>();
 
         /// <summary>
         /// Server RPC allowing a Police player to select a tactical South Breach Room during PrepPhase.
@@ -657,35 +791,91 @@ namespace HunterVsHider.Managers
         }
 
         /// <summary>
-        /// Server RPC allowing the Assassin to confirm custom drag-and-drop spawn coordinates during PrepPhase.
+        /// Server RPC allowing an Assassin to confirm custom drag-and-drop spawn coordinates during PrepPhase.
+        /// Each Assassin has their own spot.
         /// </summary>
         [Rpc(SendTo.Server)]
         public void ConfirmAssassinSpawnServerRpc(Vector3 spawnPos, RpcParams rpcParams = default)
         {
             ulong senderClientId = rpcParams.Receive.SenderClientId;
+            if (currentMatchState.Value != MatchState.PrepPhase || !IsAssassin(senderClientId)) return;
+            if (float.IsNaN(spawnPos.x) || float.IsNaN(spawnPos.z) || float.IsInfinity(spawnPos.x) || float.IsInfinity(spawnPos.z)) return;
+
             int mapSize = selectedMapSize.Value > 0 ? selectedMapSize.Value : 50;
             float halfSize = mapSize * 0.5f;
             float minAllowedZ = -halfSize + (mapSize * 0.70f);
+            Vector3 candidate = new Vector3(spawnPos.x, 1.0f, spawnPos.z);
 
-            // Server-side validation: must be within top 30% sector and within lateral bounds
-            if (spawnPos.z >= minAllowedZ && Mathf.Abs(spawnPos.x) <= halfSize)
+            // Server-side validation: top 30% sector, inside the arena, and not inside a wall or a prop.
+            bool inSector = spawnPos.z >= minAllowedZ && spawnPos.z <= halfSize - 1.5f && Mathf.Abs(spawnPos.x) <= halfSize - 1.5f;
+
+            bool takenByPartner = false;
+            foreach (var other in assassinCustomSpawns)
             {
-                assassinCustomSpawnPosition = new Vector3(spawnPos.x, 1.0f, spawnPos.z);
-                Debug.Log($"[MatchManager] Server confirmed Assassin ClientId {senderClientId} custom spawn position: {assassinCustomSpawnPosition}");
+                if (other.Key != senderClientId && Vector3.Distance(other.Value, candidate) < 1.5f) takenByPartner = true;
+            }
+
+            if (inSector && !takenByPartner && !Physics.CheckSphere(candidate, 0.6f, SpawnBlockerMask, QueryTriggerInteraction.Ignore))
+            {
+                assassinCustomSpawns[senderClientId] = candidate;
+                Debug.Log($"[MatchManager] Server confirmed Assassin ClientId {senderClientId} custom spawn position: {candidate}");
             }
             else
             {
-                Debug.LogWarning($"[MatchManager] Rejected invalid Assassin spawn position {spawnPos} (Must have Z >= {minAllowedZ})");
+                Debug.LogWarning($"[MatchManager] Rejected invalid Assassin spawn position {spawnPos} from ClientId {senderClientId}.");
             }
         }
 
-        public Vector3 GetAssassinSpawnPosition(int mapSize)
+        private static int SpawnBlockerMask => LayerMask.GetMask("Obstacle", "ObstacleHigh", "ObstacleLow");
+
+        /// <summary>
+        /// Where an Assassin starts when they have not picked a spot: the safe north spawn, spread sideways
+        /// so several Assassins do not stack. Any peer can compute it (the placement marker uses it too).
+        /// </summary>
+        public static Vector3 GetDefaultAssassinSpawn(int assassinIndex, int assassinTotal, int mapSize)
         {
-            if (assassinCustomSpawnPosition != Vector3.zero)
+            Vector3 centre = MapGenerator.GetSafeAssassinSpawnPosition(mapSize);
+            float offset = (assassinIndex - (Mathf.Max(1, assassinTotal) - 1) * 0.5f) * 2f;
+            return centre + new Vector3(offset, 0f, 0f);
+        }
+
+        /// <summary>
+        /// Position of a player among the Assassins, ordered by client id (0 when they are not one), and how
+        /// many Assassins there are. Reads the networked roles, so it works on every peer.
+        /// </summary>
+        public static int GetAssassinIndex(ulong clientId, out int assassinTotal)
+        {
+            int index = 0;
+            assassinTotal = 0;
+            var players = FindObjectsByType<PlayerNetworkState>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < players.Length; i++)
             {
-                return assassinCustomSpawnPosition;
+                if (players[i] == null || !players[i].IsSpawned || players[i].Role != PlayerRole.Assassin) continue;
+                assassinTotal++;
+                if (players[i].OwnerClientId < clientId) index++;
             }
-            return MapGenerator.GetSafeAssassinSpawnPosition(mapSize);
+            return index;
+        }
+
+        /// <summary>Server-only. Spots the Assassins have confirmed this round; props may not be dropped on them.</summary>
+        private IEnumerable<Vector3> ServerConfirmedAssassinSpawns => assassinCustomSpawns.Values;
+
+        /// <summary>Server-only. Where this Assassin enters the arena: their confirmed spot, or the default.</summary>
+        public Vector3 GetAssassinSpawnPosition(ulong clientId, int mapSize)
+        {
+            if (assassinCustomSpawns.TryGetValue(clientId, out Vector3 custom) &&
+                !Physics.CheckSphere(custom, 0.5f, SpawnBlockerMask, QueryTriggerInteraction.Ignore))
+            {
+                return custom;
+            }
+
+            int index = GetAssassinIndex(clientId, out int total);
+            Vector3 fallback = GetDefaultAssassinSpawn(index, total, mapSize);
+            if (Physics.CheckSphere(fallback, 0.5f, SpawnBlockerMask, QueryTriggerInteraction.Ignore))
+            {
+                fallback = MapGenerator.GetSafeAssassinSpawnPosition(mapSize);
+            }
+            return fallback;
         }
 
         public Vector3 GetPoliceBreachSpawnPosition(ulong clientId, int fallbackSlotIndex, int mapSize)
@@ -725,6 +915,11 @@ namespace HunterVsHider.Managers
                 ? NetworkManager.ServerTime.Time + prepPhaseDurationSeconds
                 : 0d;
 
+            // Before the state's own entry logic: RoleAssignment enters PrepPhase from inside it.
+            TrapsServerStateEntered(state);
+            PropsServerStateEntered(state);
+            NoiseServerStateEntered(state);
+
             switch (state)
             {
                 case MatchState.RoleAssignment:
@@ -748,7 +943,7 @@ namespace HunterVsHider.Managers
 
         /// <summary>
         /// Gathers all connected PlayerNetworkState objects and performs a server-side weighted random roll.
-        /// Selects EXACTLY ONE player to be Assassin. Assigns all remaining players Police.
+        /// Picks EffectiveAssassinCount players at random to be Assassins. Everyone else is Police.
         /// Instantly transitions to PrepPhase.
         /// </summary>
         private void ExecuteRoleAssignment()
@@ -780,18 +975,31 @@ namespace HunterVsHider.Managers
                 return;
             }
 
-            // Weighted random selection for Assassin (1 Assassin, N Police)
-            int assassinIndex = UnityEngine.Random.Range(0, connectedPlayers.Count);
+            // The host's setting, capped at half the lobby (a solo test round still gets its one Assassin).
+            int assassinTarget = Mathf.Clamp(requestedAssassinCount.Value, 1, MaxAssassinsFor(connectedPlayers.Count));
 
-            Debug.Log($"[MatchManager] RoleAssignment -> Total Players: {connectedPlayers.Count}, Selected Assassin Index: {assassinIndex}");
+            // Uniform random pick without replacement: shuffle the seat numbers, take the first few.
+            List<int> seats = new List<int>(connectedPlayers.Count);
+            for (int i = 0; i < connectedPlayers.Count; i++) seats.Add(i);
+            for (int i = seats.Count - 1; i > 0; i--)
+            {
+                int k = UnityEngine.Random.Range(0, i + 1);
+                (seats[i], seats[k]) = (seats[k], seats[i]);
+            }
+            HashSet<int> assassinSeats = new HashSet<int>();
+            for (int i = 0; i < assassinTarget; i++) assassinSeats.Add(seats[i]);
 
-            roundStartPoliceCount = connectedPlayers.Count - 1;
+            Debug.Log($"[MatchManager] RoleAssignment -> Total Players: {connectedPlayers.Count}, Assassins: {assassinTarget}");
+
+            roundStartPoliceCount = connectedPlayers.Count - assassinTarget;
             matchWinner.Value = MatchWinner.None;
             matchEndReason.Value = MatchEndReason.None;
+            assassinCustomSpawns.Clear();
+            assassinsReadyEarly.Clear();
 
             for (int i = 0; i < connectedPlayers.Count; i++)
             {
-                PlayerRole assignedRole = (i == assassinIndex) ? PlayerRole.Assassin : PlayerRole.Police;
+                PlayerRole assignedRole = assassinSeats.Contains(i) ? PlayerRole.Assassin : PlayerRole.Police;
                 connectedPlayers[i].ServerAssignRole(assignedRole);
                 Debug.Log($"[MatchManager] Assigned ClientId {connectedPlayers[i].OwnerClientId} -> {assignedRole}");
             }
@@ -921,7 +1129,7 @@ namespace HunterVsHider.Managers
                     }
                     else if (playerState.Role == PlayerRole.Assassin)
                     {
-                        Vector3 targetSpawn = GetAssassinSpawnPosition(mapSize);
+                        Vector3 targetSpawn = GetAssassinSpawnPosition(playerState.OwnerClientId, mapSize);
                         playerState.ServerTeleport(targetSpawn, Quaternion.Euler(0f, 180f, 0f));
                         Debug.Log($"[MatchManager] Teleported Assassin ClientId {playerState.OwnerClientId} to Combat Arena ({targetSpawn})");
                     }
@@ -1049,6 +1257,7 @@ namespace HunterVsHider.Managers
 
             Vector3 targetSpawn;
             Quaternion targetRot;
+            bool teleportLocally = true;
 
             if (playerState.Role == PlayerRole.Police)
             {
@@ -1058,15 +1267,12 @@ namespace HunterVsHider.Managers
             }
             else if (playerState.Role == PlayerRole.Assassin)
             {
-                if (AssassinPlacementController.Instance != null && AssassinPlacementController.Instance.HasConfirmedSpawn)
-                {
-                    targetSpawn = AssassinPlacementController.Instance.ConfirmedSpawnPosition;
-                }
-                else
-                {
-                    targetSpawn = GetAssassinSpawnPosition(mapSize);
-                }
-                targetRot = Quaternion.Euler(0f, 180f, 0f);
+                // The server decides where each Assassin starts (their confirmed spot, checked against walls
+                // and props, or a default that differs per Assassin) and sends it with ServerTeleport.
+                // Guessing here could put this client somewhere else.
+                targetSpawn = localPlayerObj.transform.position;
+                targetRot = localPlayerObj.transform.rotation;
+                teleportLocally = false;
             }
             else
             {
@@ -1075,7 +1281,7 @@ namespace HunterVsHider.Managers
             }
 
             // Step 1 (Teleport): Move local transform to destination spawn coordinates
-            playerState.ApplyTeleport(targetSpawn, targetRot);
+            if (teleportLocally) playerState.ApplyTeleport(targetSpawn, targetRot);
 
             // Step 2 (Physics Sync): Update engine physics matrix immediately
             Physics.SyncTransforms();

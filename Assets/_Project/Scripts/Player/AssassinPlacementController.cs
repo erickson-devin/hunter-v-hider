@@ -98,7 +98,17 @@ namespace HunterVsHider.Player
                 {
                     indicatorRoot.SetActive(false);
                 }
+                needsRoundReset = true;
                 return;
+            }
+
+            if (needsRoundReset)
+            {
+                // New prep phase: last round's spot is not known to the server any more.
+                needsRoundReset = false;
+                confirmedSpawnPosition = Vector3.zero;
+                isCurrentlyDragging = false;
+                RefreshPlacementState();
             }
 
             if (indicatorRoot != null && !indicatorRoot.activeSelf)
@@ -108,6 +118,8 @@ namespace HunterVsHider.Player
 
             HandleMouseInteraction();
         }
+
+        private bool needsRoundReset = true;
 
         private void HandleMatchStateChanged(MatchState previousState, MatchState newState)
         {
@@ -129,6 +141,12 @@ namespace HunterVsHider.Player
         {
             int mapSize = (MatchManager.Instance != null) ? MatchManager.Instance.SelectedMapSize : 50;
             Vector3 defaultSpawn = MapGenerator.GetSafeAssassinSpawnPosition(mapSize);
+            PlayerNetworkState local = GetLocalPlayerState();
+            if (local != null && local.Role == PlayerRole.Assassin)
+            {
+                int index = MatchManager.GetAssassinIndex(local.OwnerClientId, out int total);
+                defaultSpawn = MatchManager.GetDefaultAssassinSpawn(index, total, mapSize);
+            }
 
             if (confirmedSpawnPosition == Vector3.zero)
             {
@@ -164,8 +182,17 @@ namespace HunterVsHider.Player
 
             int mapSize = (MatchManager.Instance != null) ? MatchManager.Instance.SelectedMapSize : 50;
 
+            // A prop under the cursor takes the click (PropDragController), and so does any UI.
+            bool pointerTaken = PropDragController.WantsPointer ||
+                                (UnityEngine.EventSystems.EventSystem.current != null &&
+                                 UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject());
+
             // Start drag on Left Mouse Button Down
-            if (Input.GetMouseButtonDown(0))
+            if (Input.GetMouseButtonDown(0) && pointerTaken)
+            {
+                // not ours
+            }
+            else if (Input.GetMouseButtonDown(0))
             {
                 Ray ray = activeCamera.ScreenPointToRay(Input.mousePosition);
                 Plane floorPlane = new Plane(Vector3.up, Vector3.zero);
@@ -246,7 +273,8 @@ namespace HunterVsHider.Player
 
             // 2. Obstacle Collision Check: Clear of any Obstacle layer wall colliders
             Vector3 sphereCenter = new Vector3(pos.x, 1.0f, pos.z);
-            bool isBlocked = Physics.CheckSphere(sphereCenter, collisionCheckRadius, obstacleMask);
+            int blockers = obstacleMask | LayerMask.GetMask("ObstacleHigh", "ObstacleLow");
+            bool isBlocked = Physics.CheckSphere(sphereCenter, collisionCheckRadius, blockers, QueryTriggerInteraction.Ignore);
             if (isBlocked)
             {
                 return false;
@@ -270,7 +298,7 @@ namespace HunterVsHider.Player
                 indicatorRenderer = indicatorRoot.GetComponent<MeshRenderer>();
                 if (indicatorRenderer != null)
                 {
-                    Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                    Shader shader = Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
                     indicatorMaterial = new Material(shader);
                     indicatorMaterial.color = validPlacementColor;
 

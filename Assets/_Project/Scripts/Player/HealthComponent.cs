@@ -160,7 +160,7 @@ namespace HunterVsHider.Player
         /// <summary>
         /// Invoked across all clients and host when this player entity dies.
         /// </summary>
-        [Rpc(SendTo.ClientsAndHost)]
+        [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
         private void OnDeathClientRpc()
         {
             ApplyDeathState();

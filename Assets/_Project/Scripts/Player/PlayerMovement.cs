@@ -57,6 +57,19 @@ namespace HunterVsHider.Player
             set => canMove = value;
         }
 
+        // Snare traps: the owner stops walking until this time. Aiming and shooting still work.
+        private float rootedUntil;
+
+        public bool IsRooted => Time.time < rootedUntil;
+
+        /// <summary>Owner-side. Pins the player in place for a while (they can still turn and attack).</summary>
+        public void RootFor(float seconds)
+        {
+            rootedUntil = Mathf.Max(rootedUntil, Time.time + Mathf.Clamp(seconds, 0f, 10f));
+        }
+
+        public void ClearRoot() => rootedUntil = 0f;
+
         public void SetMovementEnabled(bool enabled)
         {
             canMove = enabled;
@@ -76,7 +89,7 @@ namespace HunterVsHider.Player
             if (!IsOwner) return;
 
             // Strict lifecycle separation: Read input in Update
-            if (canMove)
+            if (canMove && !IsRooted)
             {
                 movementInput.x = Input.GetAxisRaw("Horizontal");
                 movementInput.z = Input.GetAxisRaw("Vertical");

@@ -419,18 +419,25 @@ namespace HunterVsHider.Player
             Vector3 origin = transform.position;
             int wallMask = LayerMask.GetMask("Obstacle", "ObstacleHigh");
 
+            // Where each ray or slash ended, for the effects every client draws. Bit i of hitMask = ends[i] is a player.
+            Vector3[] ends;
+            int hitMask = 0;
+
             switch (data.weaponType)
             {
                 case WeaponType.Melee:
-                    ServerMeleeSlash(origin, direction, data, wallMask);
+                    ends = ServerMeleeSlash(origin, direction, data, wallMask);
+                    hitMask = (1 << ends.Length) - 1;
                     break;
 
                 case WeaponType.Throwable:
-                    ServerHitscan(origin, direction, data.maxRange, data.baseDamage);
+                    ends = new Vector3[1];
+                    if (ServerHitscan(origin, direction, data.maxRange, data.baseDamage, out ends[0])) hitMask = 1;
                     break;
 
                 default:
                     int pellets = Mathf.Clamp(data.pellets, 1, 16);
+                    ends = new Vector3[pellets];
                     for (int p = 0; p < pellets; p++)
                     {
                         Vector3 shotDirection = direction;
@@ -439,10 +446,22 @@ namespace HunterVsHider.Player
                             float yaw = Random.Range(-data.spreadAngle, data.spreadAngle) * 0.5f;
                             shotDirection = Quaternion.AngleAxis(yaw, Vector3.up) * direction;
                         }
-                        ServerHitscan(origin, shotDirection, data.maxRange, data.baseDamage);
+                        if (ServerHitscan(origin, shotDirection, data.maxRange, data.baseDamage, out ends[p])) hitMask |= 1 << p;
                     }
                     break;
             }
+
+            AttackEffectsClientRpc((byte)data.weaponType, origin, direction, ends, hitMask);
+
+            // Attacking is loud: the other team gets a ping (MatchManager.Noise).
+            if (match != null) match.ServerReportAttackNoise(this, origin);
+        }
+
+        /// <summary>Cosmetic only: tracers, muzzle flash, slash arc, thrown knife and hit sparks on every client.</summary>
+        [Rpc(SendTo.Everyone, InvokePermission = RpcInvokePermission.Server)]
+        private void AttackEffectsClientRpc(byte weaponType, Vector3 origin, Vector3 direction, Vector3[] ends, int hitMask)
+        {
+            HunterVsHider.Effects.CombatEffects.PlayAttack(this, (WeaponType)weaponType, origin, direction, ends, hitMask);
         }
 
         /// <summary>
@@ -482,8 +501,10 @@ namespace HunterVsHider.Player
         }
 
         /// <summary>The first thing the ray meets takes the shot: a wall stops it, a player is damaged.</summary>
-        private void ServerHitscan(Vector3 origin, Vector3 direction, float range, float damage)
+        /// <returns>True when a player took the shot. <paramref name="end"/> is where the ray stopped.</returns>
+        private bool ServerHitscan(Vector3 origin, Vector3 direction, float range, float damage, out Vector3 end)
         {
+            end = origin + direction * Mathf.Max(0f, range);
             int mask = ~LayerMask.GetMask("Ignore Raycast", "UI");
             int count = Physics.RaycastNonAlloc(origin, direction, hitBuffer, Mathf.Max(0f, range), mask, QueryTriggerInteraction.Ignore);
             System.Array.Sort(hitBuffer, 0, count, hitDistanceComparer);
@@ -493,18 +514,22 @@ namespace HunterVsHider.Player
                 Collider col = hitBuffer[i].collider;
                 if (col == null || col.transform.IsChildOf(transform)) continue; // never the shooter
 
+                end = hitBuffer[i].point;
                 var target = col.GetComponentInParent<HealthComponent>();
                 if (target != null)
                 {
                     target.ApplyDamageServerSide(damage);
                     Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} hit client {target.OwnerClientId} for {damage}.");
+                    return true;
                 }
-                return;
+                return false;
             }
+            return false;
         }
 
         /// <summary>Damages every player inside the slash arc that is not behind a wall.</summary>
-        private void ServerMeleeSlash(Vector3 origin, Vector3 direction, WeaponData data, int wallMask)
+        /// <returns>The position of every player the slash hit.</returns>
+        private Vector3[] ServerMeleeSlash(Vector3 origin, Vector3 direction, WeaponData data, int wallMask)
         {
             int mask = ~LayerMask.GetMask("Ignore Raycast", "UI");
             float reach = Mathf.Max(0f, data.meleeRange) + MeleeReachFromCentre;
@@ -531,12 +556,15 @@ namespace HunterVsHider.Player
                 meleeVictims.Add(target);
             }
 
+            Vector3[] victimPositions = new Vector3[meleeVictims.Count];
             for (int i = 0; i < meleeVictims.Count; i++)
             {
+                victimPositions[i] = meleeVictims[i].transform.position;
                 meleeVictims[i].ApplyDamageServerSide(data.baseDamage);
                 Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} slashed client {meleeVictims[i].OwnerClientId} for {data.baseDamage}.");
             }
             meleeVictims.Clear();
+            return victimPositions;
         }
 
         private static bool IsFinite(Vector3 v)
