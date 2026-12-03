@@ -220,6 +220,13 @@ namespace HunterVsHider.Player
                     continue;
                 }
 
+                if (viewState != null && viewState.Role == PlayerRole.Assassin && other.Role == PlayerRole.Assassin)
+                {
+                    // Assassins always know where their partners are.
+                    SetPlayerVisualsVisible(other.gameObject, true);
+                    continue;
+                }
+
                 Vector3 targetPos = other.transform.position;
                 Vector3 targetEye = targetPos + Vector3.up * 1.0f;
                 Vector3 diff = targetPos - viewTransform.position;

@@ -635,6 +635,9 @@ namespace HunterVsHider.Map
             MapTileVisuals.ApplyToScene();
             MapTileVisuals.BuildRoomFloors(transform, rooms);
 
+            // Movable cover. Same layout on every peer (seeded); the Assassin's prep moves are networked.
+            MapProps.Build(transform, rooms, seed, mapSize);
+
             // Construct explicit Breach Room containers and child spawn points in hierarchy
             if (GridManager.Instance != null)
             {

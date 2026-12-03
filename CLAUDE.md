@@ -12,7 +12,7 @@ Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.
 - **Police:** the hunters. They breach into the map and search it with limited vision.
 - **Assassin(s):** the hiders. They set up during the prep phase, then ambush.
 
-**Player count:** up to 10 (5v5). The intended best experience is **3 Police vs 1 Assassin**. **Current focus: get the game working as 1 Assassin vs many Police.** `MatchManager.ExecuteRoleAssignment` always picks exactly one Assassin. Don't add support for multiple Assassins unless asked; that comes later.
+**Player count:** up to 10 (5v5). The intended best experience is **3 Police vs 1 Assassin**. The host picks the number of Assassins in the lobby (default 1, at most half the players, never more than 5). Only the one-Assassin case has been played with real clients.
 
 **Win conditions:** a team wins when every member of the other team has been eliminated. The Assassin side wins by killing all the Police, and the Police win by killing all the Assassins.
 
@@ -28,13 +28,17 @@ Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.
 
 **Vision is the core mechanic.** Each side has its own fog-of-war and stealth rules:
 - **Police:** see through wall-occluded vision cones. The cone's angle and range depend on the equipped weapon. Explored areas stay dimmed, and enemies are only shown while they're in someone's live line of sight.
-- **Assassin:** has a separate fog and stealth ruleset.
+- **Assassin:** has a separate fog and sees all round at short range. Stealth rule: the Police only see an Assassin inside a vision cone, but an Assassin who **sprints or attacks is heard** and every Police player gets a ping at that spot. Walking is silent. Assassins always see each other.
+
+**Assassin prep tools:**
+- **Traps** (no damage): an *alarm tripwire* pings the Assassins when a Police player crosses it, and a *snare* roots one Police player for 2.5 s (they can still shoot). Police cannot see a trap until a snare has sprung. Limits are 3 tripwires and 2 snares per Assassin.
+- **Cover:** crates spawn with the map. An Assassin drags them during prep; in combat they are fixed and block vision and bullets like walls.
 
 **Loadouts:**
 - **Police:** three slots (rifle, shotgun, pistol) with raycast firearms, ammo and reloads, plus sprint.
 - **Assassin:** a melee slash and networked throwing knives.
 
-**Current state:** a gray-box prototype with placeholder shaders, synthesized SFX and target dummies. Win conditions, match end and return-to-lobby are implemented (see Architecture). Traps, movable hiding objects and the Assassin's stealth rules are part of the design, but they're only partly built or not built yet. Check the code before assuming any of them exist.
+**Current state:** a gray-box prototype with placeholder shaders and synthesized SFX. Win conditions, match end, return-to-lobby, traps, movable cover, noise pings and combat effects are implemented (see Architecture).
 
 ## Working with the Editor (Unity CLI + Pipeline bridge)
 
@@ -79,10 +83,14 @@ Small fixes don't need any of this: edit, `/verify`, done. Multi-client behaviou
 ## Architecture
 
 ### Match flow (server-authoritative)
-`Managers/MatchManager` (NetworkBehaviour singleton, `Instance` == `Singleton`) owns the game state as `NetworkVariable`s: `currentMatchState`, `selectedMapSize`, `mapGenerationSeed`. The states are `WaitingForPlayers → RoleAssignment → PrepPhase → CombatPhase → MatchEnd`. Only the server calls `SetMatchState`, which runs the entry logic for each state: a weighted roll that picks exactly one Assassin (everyone else becomes Police), then teleports for the prep and combat phases. Clients ask for changes with `[Rpc(SendTo.Server)]` calls (`RequestStartCombatPhaseServerRpc`, `SelectBreachRoomServerRpc`, `ConfirmAssassinSpawnServerRpc`, `RequestGenerateNewMapServerRpc`). Most other systems gate their behaviour on `MatchManager.CurrentState` or listen to `OnMatchStateChanged`. Examples: the Assassin god-view camera during PrepPhase, the minimap hidden until CombatPhase, and vision suppression in the lobby and prep phases.
+`Managers/MatchManager` (NetworkBehaviour singleton, `Instance` == `Singleton`) owns the game state as `NetworkVariable`s: `currentMatchState`, `selectedMapSize`, `mapGenerationSeed`. The states are `WaitingForPlayers → RoleAssignment → PrepPhase → CombatPhase → MatchEnd`. Only the server calls `SetMatchState`, which runs the entry logic for each state: a random pick of `EffectiveAssassinCount` Assassins (everyone else becomes Police), then teleports for the prep and combat phases. Clients ask for changes with `[Rpc(SendTo.Server)]` calls (`RequestStartCombatPhaseServerRpc`, `SelectBreachRoomServerRpc`, `ConfirmAssassinSpawnServerRpc`, `RequestGenerateNewMapServerRpc`). Most other systems gate their behaviour on `MatchManager.CurrentState` or listen to `OnMatchStateChanged`. Examples: the Assassin god-view camera during PrepPhase, the minimap hidden until CombatPhase, and vision suppression in the lobby and prep phases.
+
+**MatchManager is a partial class.** The traps, cover and noise features live in `MatchManager.Traps.cs`, `MatchManager.Props.cs` and `MatchManager.Noise.cs`, so their NetworkLists and RPCs sit on the existing in-scene NetworkObject and need no scene or prefab change. `MatchManager.cs` declares `partial void` hooks for each (`…Awake`, `…NetworkSpawn`, `…NetworkDespawn`, `…ServerTick`, `…ServerStateEntered`) and calls them; add a feature the same way. A `NetworkList` is constructed in the `…Awake` hook. To send an RPC to one team, fill a list with `GetClientsWithRole` and pass `RpcTarget.Group(list, RpcTargetUse.Temp)` to an `[Rpc(SendTo.SpecifiedInParams)]` method. Every server-to-client RPC needs `InvokePermission = RpcInvokePermission.Server`: without it NGO lets any client send that RPC to the others.
+
+**Assassin count and spawns:** `requestedAssassinCount` is the host's lobby setting (`UI/AssassinCountUI`, a runtime overlay). `ExecuteRoleAssignment` caps it with `MaxAssassinsFor(players)`. Each Assassin confirms their own spawn (`ConfirmAssassinSpawnServerRpc`, checked against walls and props); without one they get `GetDefaultAssassinSpawn`, spread sideways by their index. The server alone decides where an Assassin enters combat and sends it with `ServerTeleport`; the client does not guess. Prep ends early only when every Assassin has asked (`ServerMarkAssassinReady`, host included). Regenerating the map is Assassin-only and PrepPhase-only, and resets traps, cover moves and confirmed spawns.
 
 **Win conditions:** `HealthComponent` raises the server-only static event `OnAnyPlayerEliminatedServer`. `MatchManager` listens to it and to `OnClientDisconnectCallback`, then runs `EvaluateWinCondition`:
-- The Assassin is eliminated (CombatPhase) or disconnects (Prep/Combat) → Police win.
+- Every Assassin is eliminated (CombatPhase) or has disconnected (Prep/Combat) → Police win.
 - All Police are eliminated or disconnect → Assassin wins.
 - `roundStartPoliceCount` stops a solo test round (no Police) from ending instantly.
 
@@ -121,6 +129,12 @@ Several layers work together, and some of them came from different branches:
 - `Gameplay/TargetVisibility` shows or hides enemies based on `FogOfWarManager.IsPositionVisible`.
 - **What's drawn on screen comes from the scene's `FogOfWarManager` GameObject** (Camera + `FoW_PostProcessFeature` + `DynamicFog`, from the networking branch). That object has no `FogOfWarManager` *component*. The `FogOfWarManager` class is created lazily at runtime as `_FogOfWarManager` and is used only for visibility queries and the minimap mask. Its legacy `FoW_ScreenDarkness` quad is off (`drawScreenDarknessOverlay = false`) because it blacked out the Assassin's prep god view. `Player.prefab` also carries a `FogOfWarManager` component. The singleton's `Awake` removes only that duplicate component, never its GameObject.
 
+### Traps, cover and noise
+- **Traps** (`MatchManager.Traps.cs`): `NetworkList<TrapState>`. `PlaceTrapServerRpc` / `RemoveTrapServerRpc` are PrepPhase-only and Assassin-only; the server checks position, spacing and the per-owner limits. In CombatPhase the server tests living Police against armed traps every 0.1 s: an alarm sends `TrapAlarmClientRpc` to the Assassins, a snare is marked sprung and `SnareSprungClientRpc` makes the victim's own client call `PlayerMovement.RootFor` (movement is client-authoritative). `Gameplay/TrapVisuals` draws the list for Assassins and only sprung snares for everyone else. `Player/TrapPlacementController` is the prep input (Q tripwire, E snare, X remove). The list is replicated to every client, so trap positions are hidden from Police by the renderer only.
+- **Cover** (`Map/MapProps`, `MatchManager.Props.cs`): `MapGenerator.GenerateMap` calls `MapProps.Build`, which lays crates out from `seed ^ 0x5EED` with pure maths, so every peer gets the same props and a prop's index is its network id. Keep that layout free of physics queries and unseeded randomness. Props live in `GeneratedProps` beside `GeneratedEnvironment`, on the Obstacle layer. `MovePropServerRpc` validates a drop (PrepPhase, Assassin, inside the arena, no overlap, clear of spawns, and `MoveKeepsMapConnected`, a flood fill from the breach rooms that refuses a move that seals anything off) and stores it in `NetworkList<PropPose>`; every peer applies the list. It is cleared on role assignment and when the seed or map size changes. `Player/PropDragController` is the prep input (drag with LMB, R rotates, RMB cancels) and shows a ghost; the real prop only moves when the list changes.
+- **Noise** (`MatchManager.Noise.cs`): the server pings the Police (`NoisePingClientRpc`) when an Assassin's attack is accepted (`ServerReportAttackNoise`, called from `PlayerWeaponManager`) and once a second while a living Assassin moves faster than 6.5 m/s as the server sees it (the owner-written `isSprinting` flag is not trusted).
+- **`UI/PingOverlay.Show(worldPos, colour, label, seconds)`** is the shared local marker for all of these. It clamps to the screen edge when the spot is off screen. Whoever calls it decides who gets to know.
+
 ### Weapons
 `Weapons/Weapon` is the base class. It handles ammo, reloading, audio, and three fire modes chosen by `WeaponData.weaponType`: Firearm raycast, Melee slash, and Throwable (currently also a hitscan). `Gun` is a thin legacy subclass that builds a `WeaponData` at runtime if none is assigned. `PlayerWeaponManager` owns both loadouts and builds their `WeaponData` in code (`SetupPoliceWeapons`: rifle, shotgun, pistol; `SetupAssassinWeapons`: slash knife, throwing knives), so that is where weapon stats are tuned today. `ThrowingKnife` / `ThrowingKnifeProjectile` are an unused projectile path.
 
@@ -130,6 +144,7 @@ Several layers work together, and some of them came from different branches:
 - It limits fire rate with one token bucket shared by all slots (so swapping weapons cannot multiply it) and tracks ammunition itself. Reloading is client-local, so a pause in all firing of about one reload time counts as a reload.
 - It then runs the hit test (`ServerHitscan` / `ServerMeleeSlash`) and calls `HealthComponent.ApplyDamageServerSide`. There is no RPC that applies damage directly; don't add one.
 - No lag compensation: hits are judged against where the server sees the target. Friendly fire is on.
+- After the hit test the server sends `AttackEffectsClientRpc` (where each ray or slash ended, and which ends were players). `Effects/CombatEffects.PlayAttack` draws the muzzle flash, tracers, slash arc, thrown knife and sparks from pooled sprites. It is cosmetic, and a client only draws an attacker's effects when it can see that attacker.
 
 ### Character sprites
 Players are drawn as flat top-down sprites, not the prefab's capsule.
@@ -138,6 +153,9 @@ Players are drawn as flat top-down sprites, not the prefab's capsule.
 - `Player/PlayerSpriteVisual` is added at runtime by `PlayerNetworkState.OnNetworkSpawn`, so `Player.prefab` is untouched. It creates a `CharacterSprite` child, picks the sprite from role and `IsAlive`, and hides the capsule and (on death) the weapon meshes with `forceRenderingOff`. It never touches `Renderer.enabled`, which `PlayerVisibilityManager` owns. If the sprites are missing it keeps the capsule.
 - `HealthComponent`'s death dimming skips `SpriteRenderer`s; the down pose is the death visual.
 - **Weapons** are sprites too: `python Tools/Art/generate_weapon_sprites.py` writes `rifle`, `shotgun`, `pistol`, `knife` and `throwing_knife` to `Resources/Sprites/Weapons/` (each points image-up and fills its canvas). `PlayerSpriteVisual` draws the held one in a `WeaponSprite` child, chosen from role and `selectedWeaponID`, and force-hides the prefab's placeholder gun meshes. The coloured `Weapon_VisualBlock` cube in `PlayerNetworkState.UpdateWeaponVisual` is now only the fallback when that art is missing.
+
+### Effect, trap and cover art
+`python Tools/Art/generate_gameplay_sprites.py` writes `Resources/Sprites/Effects/` (`muzzle_flash`, `tracer`, `slash_arc`, `hit_spark`, `wall_spark`, `ping_ring`), `Resources/Sprites/Traps/` (`alarm`, `snare`, `snare_sprung`) and `Resources/Tiles/crate_top`. Same rules as the other art scripts: edit the script and rerun it.
 
 ### Map tiles
 The map is still gray-box geometry, dressed at runtime in tile textures.
