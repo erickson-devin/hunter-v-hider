@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.6f1**, URP, Netcode for GameObjects (NGO) over Unity Relay. The main scene is `Assets/_Project/Scenes/Tactical_Main.unity`, which is the only scene in the build. Game code lives in `Assets/_Project/Scripts` (namespaces `HunterVsHider.*`). There are no asmdefs, so everything compiles into `Assembly-CSharp` / `Assembly-CSharp-Editor`.
+Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.6f1**, Netcode for GameObjects (NGO) over Unity Relay. **Rendering is the Built-in pipeline**: the URP package is installed but no pipeline asset is assigned (`GraphicsSettings.currentRenderPipeline` is null), so use `Standard` / built-in shaders. `Universal Render Pipeline/*` shaders render magenta. The main scene is `Assets/_Project/Scenes/Tactical_Main.unity`, which is the only scene in the build. Game code lives in `Assets/_Project/Scripts` (namespaces `HunterVsHider.*`). There are no asmdefs, so everything compiles into `Assembly-CSharp` / `Assembly-CSharp-Editor`.
 
 ## Game design
 
@@ -121,6 +121,14 @@ Several layers work together, and some of them came from different branches:
 
 ### Weapons
 `Weapons/Weapon` is the base class. It handles ammo, reloading, audio, and three fire modes chosen by `WeaponData.weaponType`: Firearm raycast, Melee slash, and Throwable launch. Tune weapons through `WeaponData` ScriptableObjects (`Create > HunterVsHider > Weapon Data`). `Gun` is a thin legacy subclass that builds a `WeaponData` at runtime if none is assigned. `PlayerWeaponManager` handles the Police slots (rifle, shotgun, pistol). `AssassinWeaponManager` and `ThrowingKnife`/`ThrowingKnifeProjectile` cover the Assassin's networked kit. Damage goes through `IDamageable`.
+
+### Character sprites
+Players are drawn as flat top-down sprites, not the prefab's capsule.
+- The art is generated: `python Tools/Art/generate_character_sprites.py` (Pillow) writes `police`, `assassin`, `unassigned`, `police_down` and `assassin_down` PNGs to `Assets/_Project/Resources/Sprites/Characters/`. Edit the script and rerun it; don't hand-edit the PNGs.
+- `Assets/Editor/SpriteImportSettings.cs` sets the import settings (Sprite, 320 PPU, mipmaps) for anything under `Resources/Sprites/` on first import.
+- `Player/PlayerSpriteVisual` is added at runtime by `PlayerNetworkState.OnNetworkSpawn`, so `Player.prefab` is untouched. It creates a `CharacterSprite` child, picks the sprite from role and `IsAlive`, and hides the capsule and (on death) the weapon meshes with `forceRenderingOff`. It never touches `Renderer.enabled`, which `PlayerVisibilityManager` owns. If the sprites are missing it keeps the capsule.
+- `HealthComponent`'s death dimming skips `SpriteRenderer`s; the down pose is the death visual.
+- The weapon is still the 3D `Weapon_VisualBlock` cube. `PlayerNetworkState.GetOrCreateColorMaterial` swaps the URP-shader `Mat_Weapon_*` assets for runtime `Standard` materials.
 
 ### Editor tooling (`Assets/Editor`)
 Most scene setup is done in code, not by hand. Each `SetupTask*.cs` script builds or repairs part of `Tactical_Main` (NGO foundation, Relay, match zones, fog of war, minimap, loadout UI, map generator, and so on), and most have a matching `Verify …` item. They're under `Tools/Hunter v Hider/…`, `Tools/Setup Tasks/…`, and `HunterVsHider/…`. When you change a system, check whether a SetupTask script configures it. Rerunning that script may overwrite changes you made to the scene by hand.

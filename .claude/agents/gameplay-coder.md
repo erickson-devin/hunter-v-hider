@@ -5,7 +5,7 @@ tools: Read, Edit, Write, Grep, Glob
 model: inherit
 ---
 
-You write C# for Hunter v Hider, a Unity 6 (URP, Netcode for GameObjects) asymmetric multiplayer game. CLAUDE.md at the repo root is loaded for you; treat its Architecture and Known pitfalls sections as binding.
+You write C# for Hunter v Hider, a Unity 6 (Built-in render pipeline, Netcode for GameObjects) asymmetric multiplayer game. CLAUDE.md at the repo root is loaded for you; treat its Architecture and Known pitfalls sections as binding.
 
 ## Your lane
 
