@@ -23,18 +23,159 @@ namespace HunterVsHider.Player
             visionMaskLayer = LayerMask.NameToLayer("VisionMask");
         }
 
+        // Local-only spectating state: whose vision this client sees through. Never networked.
+        private static PlayerNetworkState localViewpoint;
+        private static HunterVsHider.Vision.DynamicFOV viewpointFov;
+        private static HunterVsHider.Vision.DynamicFOV overriddenOwnFov;
+        private static bool viewpointProfileApplied;
+        private static PlayerRole appliedViewpointRole;
+        private static int appliedViewpointWeaponId;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            localViewpoint = null;
+            viewpointFov = null;
+            overriddenOwnFov = null;
+            viewpointProfileApplied = false;
+            appliedViewpointRole = PlayerRole.Unassigned;
+            appliedViewpointWeaponId = 0;
+        }
+
+        /// The player whose vision this client currently sees through. Null = the local player's own.
+        public static PlayerNetworkState LocalViewpoint => localViewpoint != null ? localViewpoint : null;
+
+        /// Pass a living teammate to see through their vision; pass null to return to the local player's own vision.
+        public static void SetLocalViewpoint(PlayerNetworkState viewpoint)
+        {
+            if (viewpoint != null && (viewpoint.IsLocalPlayer || !viewpoint.IsSpawned)) viewpoint = null;
+            if (viewpoint != null && ReferenceEquals(viewpoint, localViewpoint)) return;
+
+            // Turn the previous viewpoint's local vision off (it may already be destroyed).
+            if (viewpointFov != null) viewpointFov.SetSpectatedLocally(false);
+            viewpointFov = null;
+            localViewpoint = null;
+            viewpointProfileApplied = false;
+
+            if (viewpoint == null)
+            {
+                if (overriddenOwnFov != null) overriddenOwnFov.SetLocalVisionOverridden(false);
+                overriddenOwnFov = null;
+                return;
+            }
+
+            localViewpoint = viewpoint;
+            viewpointFov = viewpoint.GetComponentInChildren<HunterVsHider.Vision.DynamicFOV>(true);
+            if (viewpointFov != null) viewpointFov.SetSpectatedLocally(true);
+            SyncViewpointVisionProfile();
+
+            if (overriddenOwnFov == null)
+            {
+                var nm = NetworkManager.Singleton;
+                var localPlayerObject = (nm != null && nm.LocalClient != null) ? nm.LocalClient.PlayerObject : null;
+                if (localPlayerObject != null)
+                {
+                    OverrideOwnVision(localPlayerObject.GetComponentInChildren<HunterVsHider.Vision.DynamicFOV>(true));
+                }
+            }
+        }
+
+        private static void OverrideOwnVision(HunterVsHider.Vision.DynamicFOV ownFov)
+        {
+            if (ownFov == null || overriddenOwnFov != null) return;
+            ownFov.SetLocalVisionOverridden(true);
+            overriddenOwnFov = ownFov;
+        }
+
+        /// <summary>
+        /// A clone's DynamicFOV never receives the owner's weapon/role profile, so derive it from what is
+        /// networked (role + selectedWeaponID) and the clone's locally built weapon slots.
+        /// </summary>
+        private static void SyncViewpointVisionProfile()
+        {
+            if (localViewpoint == null || viewpointFov == null) return;
+
+            PlayerRole role = localViewpoint.Role;
+            int weaponId = localViewpoint.SelectedWeaponID;
+            if (viewpointProfileApplied && role == appliedViewpointRole && weaponId == appliedViewpointWeaponId) return;
+
+            // Same fallbacks PlayerNetworkState uses for the owner on entering CombatPhase.
+            float angle = 45f;
+            float radius = 24f;
+            float proximity = 2.5f;
+
+            if (role == PlayerRole.Assassin)
+            {
+                angle = 360f;
+                radius = 12f;
+                proximity = 12f;
+            }
+            else
+            {
+                var weaponManager = localViewpoint.GetComponent<PlayerWeaponManager>();
+                var slots = weaponManager != null ? weaponManager.weaponSlots : null;
+                if (slots != null && weaponId >= 0 && weaponId < slots.Length &&
+                    slots[weaponId] != null && slots[weaponId].weaponData != null)
+                {
+                    angle = slots[weaponId].weaponData.viewAngle;
+                    radius = slots[weaponId].weaponData.viewDistance;
+                }
+            }
+
+            if (viewpointProfileApplied && role == appliedViewpointRole)
+            {
+                // Weapon swap while spectating: same smooth transition the owner sees.
+                viewpointFov.UpdateWeaponVisionProfile(angle, radius, 0.2f);
+            }
+            else
+            {
+                viewpointFov.SetRoleFOV(role);
+                viewpointFov.SnapVisionProfile(angle, radius, proximity);
+            }
+
+            viewpointProfileApplied = true;
+            appliedViewpointRole = role;
+            appliedViewpointWeaponId = weaponId;
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            // Local player leaving the session: do not leave a clone's vision running into the next one.
+            if (IsOwner) SetLocalViewpoint(null);
+            base.OnNetworkDespawn();
+        }
+
         private void Update()
         {
             // Only the local player calculates line-of-sight against remote players
             if (!IsOwner) return;
 
             var matchMgr = HunterVsHider.Managers.MatchManager.Instance ?? HunterVsHider.Managers.MatchManager.Singleton;
-            bool isNonCombatState = matchMgr == null || 
+            bool isNonCombatState = matchMgr == null ||
                                     matchMgr.CurrentState == HunterVsHider.Managers.MatchState.WaitingForPlayers ||
                                     matchMgr.CurrentState == HunterVsHider.Managers.MatchState.PrepPhase ||
                                     matchMgr.CurrentState == HunterVsHider.Managers.MatchState.RoleAssignment;
 
-            var dynFov = GetComponentInChildren<HunterVsHider.Vision.DynamicFOV>(true);
+            // Spectating: see through the viewpoint player instead of the local one.
+            PlayerNetworkState viewState = localState;
+            Transform viewTransform = transform;
+            if (!ReferenceEquals(localViewpoint, null))
+            {
+                if (localViewpoint == null || !localViewpoint.IsSpawned || isNonCombatState)
+                {
+                    // Viewpoint destroyed/despawned, or the round is over: fall back to own vision.
+                    SetLocalViewpoint(null);
+                }
+                else
+                {
+                    OverrideOwnVision(GetComponentInChildren<HunterVsHider.Vision.DynamicFOV>(true));
+                    SyncViewpointVisionProfile();
+                    viewState = localViewpoint;
+                    viewTransform = localViewpoint.transform;
+                }
+            }
+
+            var dynFov = viewTransform.GetComponentInChildren<HunterVsHider.Vision.DynamicFOV>(true);
             bool isSuppressed = isNonCombatState || (dynFov != null && dynFov.isVisionMaskSuppressed);
 
             // Find all active player characters in the scene
@@ -57,24 +198,31 @@ namespace HunterVsHider.Player
             float viewAngle = (dynFov != null) ? dynFov.viewAngle : 90f;
             float proximityRadius = (dynFov != null) ? dynFov.proximityRadius : 2.5f;
 
-            if (localState != null && localState.Role == PlayerRole.Assassin)
+            if (viewState != null && viewState.Role == PlayerRole.Assassin)
             {
                 viewRadius = (dynFov != null) ? dynFov.viewRadius : 12f;
                 viewAngle = 360f;
                 proximityRadius = (dynFov != null) ? dynFov.proximityRadius : 12f;
             }
 
-            Vector3 localEye = transform.position + Vector3.up * 1.0f;
-            Vector3 forward = transform.forward;
+            Vector3 localEye = viewTransform.position + Vector3.up * 1.0f;
+            Vector3 forward = viewTransform.forward;
 
             for (int i = 0; i < allPlayers.Length; i++)
             {
                 PlayerNetworkState other = allPlayers[i];
                 if (other == null || other == localState) continue;
 
+                if (other == viewState)
+                {
+                    // The spectated player is always visible.
+                    SetPlayerVisualsVisible(other.gameObject, true);
+                    continue;
+                }
+
                 Vector3 targetPos = other.transform.position;
                 Vector3 targetEye = targetPos + Vector3.up * 1.0f;
-                Vector3 diff = targetPos - transform.position;
+                Vector3 diff = targetPos - viewTransform.position;
                 float dist = diff.magnitude;
 
                 bool isVisible = false;

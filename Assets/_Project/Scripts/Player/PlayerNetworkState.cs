@@ -649,8 +649,12 @@ namespace HunterVsHider.Player
             {
                 rb.position = targetPosition;
                 rb.rotation = targetRotation;
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
+                // A dead player's body is kinematic until the revive arrives, which can be after this teleport.
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                }
             }
 
             var netTransform = GetComponent<Unity.Netcode.Components.NetworkTransform>();

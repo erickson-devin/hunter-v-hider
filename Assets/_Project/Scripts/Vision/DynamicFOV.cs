@@ -63,7 +63,7 @@ namespace HunterVsHider.Vision
             // into the local player's VisionMask camera, nor waste CPU performing dynamic raycasts.
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
-                if (!IsOwner)
+                if (!IsOwner && !isSpectatedLocally)
                 {
                     if (meshRenderer == null) meshRenderer = GetComponent<MeshRenderer>();
                     if (meshRenderer != null) meshRenderer.enabled = false;
@@ -71,6 +71,107 @@ namespace HunterVsHider.Vision
                     return;
                 }
             }
+        }
+
+        // Local-only spectating state, driven by PlayerVisibilityManager.SetLocalViewpoint. Never networked.
+        private bool isSpectatedLocally;
+        private bool isLocalVisionOverridden;
+        private bool activeBeforeSpectate;
+        private bool visualsActiveBeforeSpectate;
+        private bool rendererEnabledBeforeOverride = true;
+
+        public bool IsSpectatedLocally => isSpectatedLocally;
+        public bool IsLocalVisionOverridden => isLocalVisionOverridden;
+
+        private Transform FindFovVisuals()
+        {
+            Transform parent = transform.parent != null ? transform.parent : transform;
+            return parent.Find("FOV_Visuals");
+        }
+
+        /// <summary>
+        /// Runs this remote clone's vision on this client as if it were the owner's (spectating), or turns it back off.
+        /// The caller supplies the angle/radius through SnapVisionProfile / UpdateWeaponVisionProfile.
+        /// </summary>
+        public void SetSpectatedLocally(bool spectated)
+        {
+            if (isSpectatedLocally == spectated) return;
+            isSpectatedLocally = spectated;
+
+            if (meshRenderer == null) meshRenderer = GetComponent<MeshRenderer>();
+            Transform fovVisuals = FindFovVisuals();
+
+            if (spectated)
+            {
+                activeBeforeSpectate = gameObject.activeSelf;
+                visualsActiveBeforeSpectate = fovVisuals != null && fovVisuals.gameObject.activeSelf;
+
+                // A clone never ran the owner's suppression path; spectating only happens in combat.
+                _isVisionMaskSuppressed = false;
+                isTransitioningVision = false;
+                // Stale lastFramePosition from an earlier spectate would trip the displacement guard and wipe fog memory.
+                hasInitializedPosition = false;
+
+                gameObject.SetActive(true);
+                enabled = true;
+                EnsureLayerAndMaterial();
+                if (meshRenderer != null) meshRenderer.enabled = true;
+
+                var state = GetComponentInParent<Player.PlayerNetworkState>();
+                if (fovVisuals != null && (state == null || state.Role != Player.PlayerRole.Assassin))
+                {
+                    fovVisuals.gameObject.SetActive(true);
+                }
+            }
+            else
+            {
+                if (meshRenderer != null) meshRenderer.enabled = false;
+                enabled = false;
+                if (fovVisuals != null) fovVisuals.gameObject.SetActive(visualsActiveBeforeSpectate);
+                gameObject.SetActive(activeBeforeSpectate);
+            }
+        }
+
+        /// <summary>
+        /// Owner side of spectating: while overridden, this player's own vision is not computed or rendered into the mask.
+        /// </summary>
+        public void SetLocalVisionOverridden(bool overridden)
+        {
+            if (isLocalVisionOverridden == overridden) return;
+            isLocalVisionOverridden = overridden;
+
+            if (meshRenderer == null) meshRenderer = GetComponent<MeshRenderer>();
+            Transform fovVisuals = FindFovVisuals();
+
+            if (overridden)
+            {
+                if (meshRenderer != null)
+                {
+                    rendererEnabledBeforeOverride = meshRenderer.enabled;
+                    meshRenderer.enabled = false;
+                }
+                if (fovVisuals != null) fovVisuals.gameObject.SetActive(false);
+            }
+            else
+            {
+                if (meshRenderer != null) meshRenderer.enabled = rendererEnabledBeforeOverride;
+                // Suppression may have changed while overridden; SetVisionMaskSuppression keeps this pair in step.
+                if (fovVisuals != null) fovVisuals.gameObject.SetActive(!_isVisionMaskSuppressed);
+            }
+        }
+
+        /// <summary>
+        /// Applies a vision profile immediately, with no transition.
+        /// </summary>
+        public void SnapVisionProfile(float angle, float radius, float proximity)
+        {
+            targetViewAngle = angle;
+            targetViewRadius = radius;
+            targetProximityRadius = proximity;
+            viewAngle = angle;
+            viewRadius = radius;
+            proximityRadius = proximity;
+            isTransitioningVision = false;
         }
 
         public void EnsureLayerAndMaterial()
@@ -114,7 +215,7 @@ namespace HunterVsHider.Vision
             Transform fovVisuals = parent.Find("FOV_Visuals");
             if (fovVisuals != null)
             {
-                fovVisuals.gameObject.SetActive(!suppressed);
+                fovVisuals.gameObject.SetActive(!suppressed && !isLocalVisionOverridden);
             }
 
             if (suppressed)
@@ -197,7 +298,12 @@ namespace HunterVsHider.Vision
 
         private void LateUpdate()
         {
-            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && !IsOwner)
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && !IsOwner && !isSpectatedLocally)
+            {
+                return;
+            }
+
+            if (isLocalVisionOverridden)
             {
                 return;
             }
