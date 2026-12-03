@@ -4,14 +4,10 @@ using UnityEditor.SceneManagement;
 using UnityEngine.SceneManagement;
 using HunterVsHider.Player;
 
-[InitializeOnLoad]
+// Menu-only: previously ran automatically on every script reload and re-saved Tactical_Main.
 public class SetupTask25
 {
-    static SetupTask25()
-    {
-        EditorApplication.delayCall += ExecuteSetup;
-    }
-
+    [MenuItem("Tools/Setup Tasks/Task 25 (FOV Mesh Renderer)")]
     private static void ExecuteSetup()
     {
         if (Application.isPlaying) return;

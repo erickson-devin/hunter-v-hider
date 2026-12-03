@@ -11,20 +11,11 @@ using TargetVisibility = HunterVsHider.Gameplay.TargetVisibility;
 
 namespace HunterVsHider.EditorScripts
 {
-    [InitializeOnLoad]
+    // Menu-only. This used to run on every script reload and saved the main-side FoW setup
+    // (_FogOfWarManager, FoW_ScreenDarkness quad, target dummies) into Tactical_Main, which conflicts
+    // with the networked scene's DynamicFog / FoW_PostProcessFeature pipeline.
     public static class SetupFoWSystem
     {
-        static SetupFoWSystem()
-        {
-            EditorApplication.delayCall += ExecuteSetup;
-        }
-
-        [InitializeOnLoadMethod]
-        public static void OnInit()
-        {
-            EditorApplication.delayCall += ExecuteSetup;
-        }
-
         [MenuItem("HunterVsHider/Setup FoW & Vision System")]
         public static void ExecuteSetup()
         {
