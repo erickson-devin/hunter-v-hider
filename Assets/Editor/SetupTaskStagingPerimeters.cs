@@ -16,6 +16,14 @@ namespace HunterVsHider.Editor
         [MenuItem("Tools/Hunter v Hider/Setup Staging Perimeter Enclosures")]
         public static void ExecuteSetup()
         {
+            // Entering Play mode reloads the domain and re-queues this. Scenes cannot be saved then,
+            // and runtime code may have swapped the wall materials this compares against.
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                EditorApplication.delayCall -= ExecuteSetup;
+                return;
+            }
+
             string scenePath = "Assets/_Project/Scenes/Tactical_Main.unity";
             Scene activeScene = EditorSceneManager.GetActiveScene();
             if (activeScene.path != scenePath)

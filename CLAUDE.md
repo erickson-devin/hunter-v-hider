@@ -53,6 +53,8 @@ unity open "E:\HvH\hunter-v-hider"                             # launch the Edit
 - **Build:** use the menu item `Tools/Hunter v Hider/Build Windows Standalone` (in `Assets/Editor/SetupTaskRelay.cs`). It builds StandaloneWindows64 to `Builds/HunterVsHider.exe`.
 - **Tests:** there are none. `com.unity.test-framework` is installed but has no test assemblies. Verification is done by the `Verify …` Editor menu items (see below) and by Play mode.
 - **Multiplayer testing:** ParrelSync (`com.veriorpies.parrelsync`) runs clone Editors. `Assets/Editor/ParrelSyncSuppressor.cs` stops clones from saving assets or scenes. Never make changes from inside a clone.
+  - A clone exists at `E:\HvH\hunter-v-hider_clone_0`. Open it with `unity open`, then drive it like the main Editor by passing its path as `--project-path`. For a two-client round without Relay: Play mode in both, `NetworkManager.Singleton.StartHost()` in the main Editor and `StartClient()` in the clone (localhost), then `StartMatch()` on the host. Clone screenshots land in the clone's own `Screenshots/`.
+  - The clone shares `Assets/` through a junction, so a file changed or deleted in either Editor changes for both.
 
 ## Claude orchestration (`.claude/`)
 
@@ -128,7 +130,13 @@ Players are drawn as flat top-down sprites, not the prefab's capsule.
 - `Assets/Editor/SpriteImportSettings.cs` sets the import settings (Sprite, 320 PPU, mipmaps) for anything under `Resources/Sprites/` on first import.
 - `Player/PlayerSpriteVisual` is added at runtime by `PlayerNetworkState.OnNetworkSpawn`, so `Player.prefab` is untouched. It creates a `CharacterSprite` child, picks the sprite from role and `IsAlive`, and hides the capsule and (on death) the weapon meshes with `forceRenderingOff`. It never touches `Renderer.enabled`, which `PlayerVisibilityManager` owns. If the sprites are missing it keeps the capsule.
 - `HealthComponent`'s death dimming skips `SpriteRenderer`s; the down pose is the death visual.
-- The weapon is still the 3D `Weapon_VisualBlock` cube. `PlayerNetworkState.GetOrCreateColorMaterial` swaps the URP-shader `Mat_Weapon_*` assets for runtime `Standard` materials.
+- **Weapons** are sprites too: `python Tools/Art/generate_weapon_sprites.py` writes `rifle`, `shotgun`, `pistol`, `knife` and `throwing_knife` to `Resources/Sprites/Weapons/` (each points image-up and fills its canvas). `PlayerSpriteVisual` draws the held one in a `WeaponSprite` child, chosen from role and `selectedWeaponID`, and force-hides the prefab's placeholder gun meshes. The coloured `Weapon_VisualBlock` cube in `PlayerNetworkState.UpdateWeaponVisual` is now only the fallback when that art is missing.
+
+### Map tiles
+The map is still gray-box geometry, dressed at runtime in tile textures.
+- `python Tools/Art/generate_map_tiles.py` writes seamless 512 px tiles (`floor_concrete`, `floor_room`, `floor_staging`, `wall_top`, `wall_side`) to `Assets/_Project/Resources/Tiles/`. `SpriteImportSettings` imports that folder as repeating textures (not sprites).
+- `Resources/Shaders/WorldTiled.shader` (`HunterVsHider/WorldTiled`) maps them in world space, so one material fits walls of any length. It lives in `Resources` so builds include it.
+- `Map/MapTileVisuals` (static, Play mode only) swaps the flat-colour materials on scene geometry by material name (`Mat_TacticalWall`, `Mat_TacticalFloor`, `Mat_DarkGray`), gives generated walls the tiled material, and lays a plank quad per room in `GeneratedRoomFloors`. That container sits beside `GeneratedEnvironment`, not inside it, because `MiniMapUI` draws every child of `GeneratedEnvironment` as a wall. It is visual only: no colliders, nothing networked, no effect on generation.
 
 ### Editor tooling (`Assets/Editor`)
 Most scene setup is done in code, not by hand. Each `SetupTask*.cs` script builds or repairs part of `Tactical_Main` (NGO foundation, Relay, match zones, fog of war, minimap, loadout UI, map generator, and so on), and most have a matching `Verify …` item. They're under `Tools/Hunter v Hider/…`, `Tools/Setup Tasks/…`, and `HunterVsHider/…`. When you change a system, check whether a SetupTask script configures it. Rerunning that script may overwrite changes you made to the scene by hand.
