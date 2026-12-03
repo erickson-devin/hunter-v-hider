@@ -315,37 +315,237 @@ namespace HunterVsHider.Player
                 }
             }
 
+            ResetServerAttackState();
+
             Debug.Log($"[PlayerWeaponManager] ResetAllWeaponStates executed: all equipped weapons reset to max magazine capacity with infinite reserves and reload coroutines cancelled.");
         }
 
+        #region Server-authoritative attacks
+
+        // A client sends only its intent: which slot it fired and in which direction.
+        // The server decides everything else. It takes the weapon stats from its own copy of this
+        // player's loadout (every peer builds the same loadout from the role), limits the rate of
+        // fire and the ammunition, and does the hit test itself from where IT sees the attacker:
+        // the client is never asked where the attack starts. There is no lag compensation, so hits
+        // are judged against where the server sees both players.
+
+        /// <summary>Attacks allowed back to back before the fire-rate limit bites. Absorbs network jitter.</summary>
+        private const float AttackBurstAllowance = 2f;
+
+        /// <summary>A pause in all firing of this fraction of the reload time counts as a reload on the server.</summary>
+        private const float ReloadTolerance = 0.8f;
+
         /// <summary>
-        /// Instantaneous hitscan throwing knife attack with zero physics impulses / knockback.
+        /// The slash is measured from the player's centre on the server; the held blade sits about this
+        /// far in front of it, so the reach matches what the attacker sees.
         /// </summary>
-        [Rpc(SendTo.Server)]
-        public void ExecuteThrowingKnifeRaycastServerRpc(Vector3 origin, Vector3 aimDirection)
+        private const float MeleeReachFromCentre = 0.5f;
+
+        private const int SlotCount = 3;
+
+        // One fire-rate budget shared by every slot, so swapping weapons cannot multiply the rate of fire.
+        private float serverAttackTokens;
+        private float serverLastTokenTime;
+        private float serverLastAttackTime;
+        private readonly int[] serverAmmo = new int[SlotCount];
+
+        private static readonly RaycastHit[] hitBuffer = new RaycastHit[32];
+        private static readonly Collider[] overlapBuffer = new Collider[32];
+        private static readonly System.Collections.Generic.List<HealthComponent> meleeVictims =
+            new System.Collections.Generic.List<HealthComponent>();
+        private static readonly System.Collections.Generic.IComparer<RaycastHit> hitDistanceComparer =
+            System.Collections.Generic.Comparer<RaycastHit>.Create((a, b) => a.distance.CompareTo(b.distance));
+
+        private void ResetServerAttackState()
         {
-            float maxKnifeRange = 15f;
-            LayerMask hitLayers = LayerMask.GetMask("Obstacle", "Player");
-            if (hitLayers == 0) hitLayers = ~LayerMask.GetMask("Ignore Raycast", "UI");
-
-            if (Physics.Raycast(origin, aimDirection.normalized, out RaycastHit hit, maxKnifeRange, hitLayers, QueryTriggerInteraction.Ignore))
+            serverAttackTokens = AttackBurstAllowance;
+            serverLastTokenTime = 0f;
+            serverLastAttackTime = 0f;
+            for (int i = 0; i < SlotCount; i++)
             {
-                // If obstacle wall is hit first, terminate line trace (no damage behind cover)
-                if (hit.collider.gameObject.layer == LayerMask.NameToLayer("Obstacle") || hit.collider.CompareTag("Obstacle") || hit.collider.gameObject.layer == 7)
-                {
-                    Debug.Log("[THROWING KNIFE] Hit wall obstacle. Attack terminated.");
-                    return;
-                }
-
-                // If player entity is hit, apply clean 10 HP damage without physics impulses
-                var targetHealth = hit.collider.GetComponent<HealthComponent>() ?? hit.collider.GetComponentInParent<HealthComponent>();
-                if (targetHealth != null && targetHealth.gameObject != gameObject)
-                {
-                    targetHealth.TakeDamageServerRpc(10f); // 10 HP Damage per knife hit
-                    Debug.Log($"[THROWING KNIFE HIT] Applied 10 HP to target. Current HP: {targetHealth.CurrentHealth.Value}");
-                }
+                Weapon weapon = (weaponSlots != null && i < weaponSlots.Length) ? weaponSlots[i] : null;
+                serverAmmo[i] = (weapon != null && weapon.weaponData != null) ? weapon.weaponData.maxAmmo : 0;
             }
         }
+
+        public int GetSlotIndex(Weapon weapon)
+        {
+            if (weapon == null || weaponSlots == null) return -1;
+            for (int i = 0; i < weaponSlots.Length; i++)
+            {
+                if (weaponSlots[i] == weapon) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>Owner-side entry point, called by Weapon when it fires.</summary>
+        public void RequestAttack(Weapon weapon, Vector3 direction)
+        {
+            if (!IsSpawned || !IsOwner) return;
+
+            int slot = GetSlotIndex(weapon);
+            if (slot < 0) return;
+
+            RequestAttackServerRpc(slot, direction);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void RequestAttackServerRpc(int slotIndex, Vector3 direction, RpcParams rpcParams = default)
+        {
+            // Only the player's own client may attack as that player.
+            if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+
+            var match = HunterVsHider.Managers.MatchManager.Instance;
+            if (match != null && match.CurrentState != HunterVsHider.Managers.MatchState.CombatPhase) return;
+
+            var ownHealth = GetComponent<HealthComponent>();
+            if (ownHealth != null && !ownHealth.IsAlive.Value) return;
+
+            if (weaponSlots == null || slotIndex < 0 || slotIndex >= weaponSlots.Length || slotIndex >= SlotCount) return;
+            Weapon weapon = weaponSlots[slotIndex];
+            if (weapon == null || weapon.weaponData == null) return;
+            WeaponData data = weapon.weaponData;
+
+            if (!IsFinite(direction)) return;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.0001f) return;
+            direction.Normalize();
+
+            if (!ConsumeServerAttack(slotIndex, data)) return;
+
+            // Every attack starts at the centre of the attacker as the server sees it. That cannot be
+            // pushed through a wall or toward a victim, and a target standing against the muzzle is
+            // still in front of the ray (the attacker's own colliders are skipped).
+            Vector3 origin = transform.position;
+            int wallMask = LayerMask.GetMask("Obstacle", "ObstacleHigh");
+
+            switch (data.weaponType)
+            {
+                case WeaponType.Melee:
+                    ServerMeleeSlash(origin, direction, data, wallMask);
+                    break;
+
+                case WeaponType.Throwable:
+                    ServerHitscan(origin, direction, data.maxRange, data.baseDamage);
+                    break;
+
+                default:
+                    int pellets = Mathf.Clamp(data.pellets, 1, 16);
+                    for (int p = 0; p < pellets; p++)
+                    {
+                        Vector3 shotDirection = direction;
+                        if (pellets > 1 && data.spreadAngle > 0.01f)
+                        {
+                            float yaw = Random.Range(-data.spreadAngle, data.spreadAngle) * 0.5f;
+                            shotDirection = Quaternion.AngleAxis(yaw, Vector3.up) * direction;
+                        }
+                        ServerHitscan(origin, shotDirection, data.maxRange, data.baseDamage);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Server-side fire-rate and ammunition bookkeeping. Returns false when this attack is not allowed.
+        /// The fire rate is a token bucket: on average one attack per fireRate seconds, with a small burst
+        /// so two shots that arrive bunched together by the network are both accepted. The bucket is shared
+        /// by all slots and refills at the pace of the weapon being fired, so the best a client can do by
+        /// switching weapons is the rate of its fastest one.
+        /// </summary>
+        private bool ConsumeServerAttack(int slot, WeaponData data)
+        {
+            float now = Time.time;
+            float interval = Mathf.Max(0.02f, data.fireRate);
+
+            serverAttackTokens = Mathf.Min(AttackBurstAllowance,
+                serverAttackTokens + (now - serverLastTokenTime) / interval);
+            serverLastTokenTime = now;
+            if (serverAttackTokens < 1f) return false;
+
+            bool usesAmmo = data.weaponType != WeaponType.Melee && !data.isInfiniteAmmo && data.maxAmmo > 0;
+            if (usesAmmo)
+            {
+                // Reloading is local to the client. The server grants a full magazine after a pause in
+                // ALL firing long enough to have been a reload, which is the most a real reload could give
+                // (a real reload is cancelled by switching weapons, so firing another slot is not a pause).
+                if (data.canReload && now - serverLastAttackTime >= data.reloadTime * ReloadTolerance)
+                {
+                    serverAmmo[slot] = data.maxAmmo;
+                }
+                if (serverAmmo[slot] <= 0) return false;
+                serverAmmo[slot]--;
+            }
+
+            serverAttackTokens -= 1f;
+            serverLastAttackTime = now;
+            return true;
+        }
+
+        /// <summary>The first thing the ray meets takes the shot: a wall stops it, a player is damaged.</summary>
+        private void ServerHitscan(Vector3 origin, Vector3 direction, float range, float damage)
+        {
+            int mask = ~LayerMask.GetMask("Ignore Raycast", "UI");
+            int count = Physics.RaycastNonAlloc(origin, direction, hitBuffer, Mathf.Max(0f, range), mask, QueryTriggerInteraction.Ignore);
+            System.Array.Sort(hitBuffer, 0, count, hitDistanceComparer);
+
+            for (int i = 0; i < count; i++)
+            {
+                Collider col = hitBuffer[i].collider;
+                if (col == null || col.transform.IsChildOf(transform)) continue; // never the shooter
+
+                var target = col.GetComponentInParent<HealthComponent>();
+                if (target != null)
+                {
+                    target.ApplyDamageServerSide(damage);
+                    Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} hit client {target.OwnerClientId} for {damage}.");
+                }
+                return;
+            }
+        }
+
+        /// <summary>Damages every player inside the slash arc that is not behind a wall.</summary>
+        private void ServerMeleeSlash(Vector3 origin, Vector3 direction, WeaponData data, int wallMask)
+        {
+            int mask = ~LayerMask.GetMask("Ignore Raycast", "UI");
+            float reach = Mathf.Max(0f, data.meleeRange) + MeleeReachFromCentre;
+            int count = Physics.OverlapSphereNonAlloc(origin, reach, overlapBuffer, mask, QueryTriggerInteraction.Ignore);
+
+            meleeVictims.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                Collider col = overlapBuffer[i];
+                if (col == null || col.transform.IsChildOf(transform)) continue;
+
+                var target = col.GetComponentInParent<HealthComponent>();
+                if (target == null || meleeVictims.Contains(target)) continue;
+
+                Vector3 toTarget = target.transform.position - origin;
+                toTarget.y = 0f;
+                bool inArc = toTarget.magnitude <= 0.05f ||
+                             Vector3.Angle(direction, toTarget) <= data.meleeArcAngle * 0.5f;
+                if (!inArc) continue;
+
+                Vector3 targetPoint = new Vector3(target.transform.position.x, origin.y, target.transform.position.z);
+                if (Physics.Linecast(origin, targetPoint, wallMask, QueryTriggerInteraction.Ignore)) continue;
+
+                meleeVictims.Add(target);
+            }
+
+            for (int i = 0; i < meleeVictims.Count; i++)
+            {
+                meleeVictims[i].ApplyDamageServerSide(data.baseDamage);
+                Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} slashed client {meleeVictims[i].OwnerClientId} for {data.baseDamage}.");
+            }
+            meleeVictims.Clear();
+        }
+
+        private static bool IsFinite(Vector3 v)
+        {
+            return !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) ||
+                     float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
+        }
+
+        #endregion
 
         private void Update()
         {

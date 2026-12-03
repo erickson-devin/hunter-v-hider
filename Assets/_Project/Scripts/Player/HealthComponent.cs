@@ -6,8 +6,10 @@ namespace HunterVsHider.Player
 {
     /// <summary>
     /// Server-authoritative player health component.
-    /// Manages networked health variables (MaxHealth, CurrentHealth, IsAlive),
-    /// damage calculation via ServerRpc, and client-side elimination state visuals.
+    /// Manages networked health variables (MaxHealth, CurrentHealth, IsAlive) and client-side
+    /// elimination state visuals. Damage is only ever applied by server code through
+    /// ApplyDamageServerSide: there is deliberately no RPC a client can call to hurt someone.
+    /// Attacks reach the server as intent (PlayerWeaponManager.RequestAttackServerRpc).
     /// </summary>
     [RequireComponent(typeof(NetworkObject))]
     public class HealthComponent : NetworkBehaviour
@@ -153,17 +155,6 @@ namespace HunterVsHider.Player
             {
                 IsAlive.Value = true;
             }
-        }
-
-        /// <summary>
-        /// Server-authoritative direct raycast damage calculation and elimination trigger.
-        /// </summary>
-        [Rpc(SendTo.Server)]
-        public void TakeDamageServerRpc(float amount)
-        {
-            if (!IsAlive.Value || amount <= 0f) return;
-
-            ApplyDamageServerSide(amount);
         }
 
         /// <summary>

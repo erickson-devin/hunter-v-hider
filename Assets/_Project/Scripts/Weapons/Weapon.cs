@@ -155,6 +155,19 @@ namespace HunterVsHider.Weapons
             Shoot();
         }
 
+        /// <summary>
+        /// Tells the server this weapon attacked. The client never decides damage: the server checks the
+        /// request and does its own hit test (PlayerWeaponManager.RequestAttackServerRpc). Everything
+        /// else in the Execute* methods is local feedback only (sound, ammo counter, debug rays).
+        /// Call it AFTER the local feedback: on the host the request runs at once, and a kill removes
+        /// the victim's collider before a later local ray could find it.
+        /// </summary>
+        protected void RequestServerAttack(Vector3 direction)
+        {
+            var manager = GetComponentInParent<HunterVsHider.Player.PlayerWeaponManager>();
+            if (manager != null) manager.RequestAttack(this, direction);
+        }
+
         public virtual void Shoot()
         {
             if (isReloading) return;
@@ -193,11 +206,11 @@ namespace HunterVsHider.Weapons
 
             float range = (weaponData != null) ? weaponData.meleeRange : 1.8f;
             float arcAngle = (weaponData != null) ? weaponData.meleeArcAngle : 90.0f;
-            float dmg = (weaponData != null) ? weaponData.baseDamage : 100.0f; // Assassin 100 HP Melee
 
             Vector3 origin = (muzzlePoint != null) ? muzzlePoint.position : transform.position;
             Vector3 forward = transform.root.forward;
 
+            // Local prediction for the impact sound only.
             int layerMask = ~LayerMask.GetMask("Ignore Raycast", "UI");
             Collider[] hits = Physics.OverlapSphere(origin, range, layerMask, QueryTriggerInteraction.Ignore);
 
@@ -211,17 +224,9 @@ namespace HunterVsHider.Weapons
 
                 if (toTarget.magnitude <= 0.05f || Vector3.Angle(forward, toTarget.normalized) <= arcAngle * 0.5f)
                 {
-                    if (col.TryGetComponent<HunterVsHider.Player.HealthComponent>(out var targetHealth))
+                    if (col.GetComponentInParent<HunterVsHider.Player.HealthComponent>() != null)
                     {
-                        targetHealth.TakeDamageServerRpc(dmg);
                         hitAny = true;
-                        Debug.Log($"[Weapon] Melee Slash hit {col.gameObject.name} for {dmg} damage.");
-                    }
-                    else if (col.GetComponentInParent<HunterVsHider.Player.HealthComponent>() is var parentHealth && parentHealth != null)
-                    {
-                        parentHealth.TakeDamageServerRpc(dmg);
-                        hitAny = true;
-                        Debug.Log($"[Weapon] Melee Slash hit parent {col.gameObject.name} for {dmg} damage.");
                     }
                 }
             }
@@ -230,6 +235,8 @@ namespace HunterVsHider.Weapons
             {
                 audioSource.PlayOneShot(impactSFX, 0.8f);
             }
+
+            RequestServerAttack(forward);
         }
 
         protected virtual void ExecuteThrowableLaunch()
@@ -260,19 +267,7 @@ namespace HunterVsHider.Weapons
             Vector3 origin = (muzzlePoint != null) ? muzzlePoint.position : transform.position;
             Vector3 forward = transform.root.forward;
 
-            var weaponMgr = GetComponentInParent<HunterVsHider.Player.PlayerWeaponManager>();
-            if (weaponMgr != null)
-            {
-                weaponMgr.ExecuteThrowingKnifeRaycastServerRpc(origin, forward);
-            }
-            else
-            {
-                var assassinMgr = GetComponentInParent<HunterVsHider.Weapons.AssassinWeaponManager>();
-                if (assassinMgr != null)
-                {
-                    assassinMgr.ExecuteThrowingKnifeRaycastServerRpc(origin, forward);
-                }
-            }
+            RequestServerAttack(forward);
 
             Debug.DrawRay(origin, forward * ((weaponData != null) ? weaponData.maxRange : 15.0f), Color.yellow, 1.0f);
         }
@@ -304,8 +299,6 @@ namespace HunterVsHider.Weapons
             }
 
             float range = (weaponData != null) ? weaponData.maxRange : 30.0f;
-            float baseDmg = (weaponData != null) ? weaponData.baseDamage : 20.0f;
-            bool requiresLOS = (weaponData != null) ? weaponData.requiresLineOfSightMultiplier : true;
             int pelletCount = (weaponData != null) ? Mathf.Max(1, weaponData.pellets) : 1;
             float spreadAngle = (weaponData != null) ? weaponData.spreadAngle : 0.0f;
 
@@ -332,6 +325,7 @@ namespace HunterVsHider.Weapons
                 }
             }
 
+            // Local rays below are cosmetic (impact sound, debug lines).
             int layerMask = ~LayerMask.GetMask("Ignore Raycast", "UI");
 
             for (int p = 0; p < pelletCount; p++)
@@ -358,18 +352,6 @@ namespace HunterVsHider.Weapons
                         continue;
                     }
 
-                    // Check for HealthComponent on target or parent
-                    HunterVsHider.Player.HealthComponent targetHealth = hit.collider.GetComponent<HunterVsHider.Player.HealthComponent>();
-                    if (targetHealth == null)
-                    {
-                        targetHealth = hit.collider.GetComponentInParent<HunterVsHider.Player.HealthComponent>();
-                    }
-
-                    if (targetHealth != null && targetHealth.gameObject != transform.root.gameObject)
-                    {
-                        targetHealth.TakeDamageServerRpc(baseDmg);
-                    }
-
                     Debug.DrawRay(origin, hit.point - origin, Color.red, 2.0f);
                 }
                 else
@@ -377,6 +359,9 @@ namespace HunterVsHider.Weapons
                     Debug.DrawRay(origin, shotDir * range, Color.red, 2.0f);
                 }
             }
+
+            // One request per trigger pull; the server rolls its own pellet spread.
+            RequestServerAttack(forward);
         }
 
         public virtual void Reload()

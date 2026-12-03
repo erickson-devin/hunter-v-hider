@@ -74,7 +74,8 @@ namespace HunterVsHider.Weapons
             var health = hitObj.GetComponent<HunterVsHider.Player.HealthComponent>() ?? hitObj.GetComponentInParent<HunterVsHider.Player.HealthComponent>();
             if (health != null)
             {
-                health.TakeDamageServerRpc(damage);
+                // Legacy local projectile: it never damages players. Player damage only comes from
+                // the server attack path (PlayerWeaponManager.RequestAttackServerRpc).
                 StickToTarget(collision.transform, collision.contacts[0].point);
                 PlayImpactAudio();
                 return;
@@ -106,7 +107,8 @@ namespace HunterVsHider.Weapons
             var health = other.GetComponent<HunterVsHider.Player.HealthComponent>() ?? other.GetComponentInParent<HunterVsHider.Player.HealthComponent>();
             if (health != null)
             {
-                health.TakeDamageServerRpc(damage);
+                // Legacy local projectile: it never damages players. Player damage only comes from
+                // the server attack path (PlayerWeaponManager.RequestAttackServerRpc).
                 StickToTarget(other.transform, transform.position);
                 PlayImpactAudio();
                 return;
