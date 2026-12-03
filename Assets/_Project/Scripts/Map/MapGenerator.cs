@@ -98,6 +98,7 @@ namespace HunterVsHider.Map
         private void Start()
         {
             EnsureContainer();
+            MapTileVisuals.ApplyToScene(); // the lobby is visible before any map is generated
 
             if (MatchManager.Instance != null)
             {
@@ -629,6 +630,10 @@ namespace HunterVsHider.Map
             SortWalls(mergedWalls);
 
             InstantiateWallGeometry(mergedWalls, seed, mapSize, rooms.Count);
+
+            // Visual dressing only: tile materials on the static scene geometry and a floor per room.
+            MapTileVisuals.ApplyToScene();
+            MapTileVisuals.BuildRoomFloors(transform, rooms);
 
             // Construct explicit Breach Room containers and child spawn points in hierarchy
             if (GridManager.Instance != null)
@@ -1976,7 +1981,10 @@ namespace HunterVsHider.Map
                 Renderer rend = wallObj.GetComponent<Renderer>();
                 if (rend != null)
                 {
-                    if (wallMaterial != null) rend.sharedMaterial = wallMaterial;
+                    // Tile art when it is available (Play mode only), otherwise the flat-colour material.
+                    Material tiled = Application.isPlaying ? MapTileVisuals.WallMaterial : null;
+                    if (tiled != null) rend.sharedMaterial = tiled;
+                    else if (wallMaterial != null) rend.sharedMaterial = wallMaterial;
                     rend.shadowCastingMode = ShadowCastingMode.TwoSided;
                     rend.receiveShadows = true;
                 }

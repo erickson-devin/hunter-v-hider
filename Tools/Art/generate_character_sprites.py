@@ -106,14 +106,13 @@ def assassin(c, p):
     # scarf tails trailing behind
     c.poly([(236, 330), (206, 440), (238, 452), (262, 344)], p["accent"])
     c.poly([(268, 336), (290, 426), (318, 412), (294, 326)], p["accent"])
-    # arms: left forward, right drawn back with the blade
+    # arms: left forward, right holding the weapon sprite (drawn in game)
     c.limb(168, 266, 204, 178, 40, p["limb"])
     c.limb(204, 178, 232, 122, 34, p["limb"])
     c.ellipse(232, 118, 20, 20, p["glove"])
     c.limb(344, 266, 372, 196, 40, p["limb"])
     c.limb(372, 196, 356, 136, 34, p["limb"])
     c.ellipse(356, 132, 20, 20, p["glove"])
-    c.poly([(350, 116), (356, 48), (366, 116)], (214, 220, 228, 255), OUTLINE, 4)  # blade
     c.ellipse(256, 280, 128, 84, p["body"])                       # shoulders, narrower than police
     c.poly([(176, 262), (256, 232), (336, 262), (300, 340), (212, 340)], p["body_light"], OUTLINE)  # cloak back
     # hood: teardrop pointing forward

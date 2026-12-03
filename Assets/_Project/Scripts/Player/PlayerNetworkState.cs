@@ -401,7 +401,17 @@ namespace HunterVsHider.Player
 
             // Find or create the visual block
             Transform visualBlock = weaponHolder.Find("Weapon_VisualBlock");
-            if (visualBlock == null)
+
+            // The held weapon is normally drawn as a sprite by PlayerSpriteVisual, which follows role and
+            // selectedWeaponID itself. The coloured block below is only the fallback when that art is missing.
+            bool weaponIsSprite = PlayerSpriteVisual.Ensure(gameObject).HasWeaponSprites;
+            if (weaponIsSprite && visualBlock != null)
+            {
+                Destroy(visualBlock.gameObject);
+                visualBlock = null;
+            }
+
+            if (visualBlock == null && !weaponIsSprite)
             {
                 GameObject blockObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 blockObj.name = "Weapon_VisualBlock";
@@ -437,6 +447,8 @@ namespace HunterVsHider.Player
                 var mr = s.GetComponent<MeshRenderer>();
                 if (mr != null) mr.enabled = false;
             }
+
+            if (weaponIsSprite) return;
 
             MeshRenderer renderer = visualBlock.GetComponent<MeshRenderer>();
             Material mat = null;
