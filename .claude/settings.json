@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(unity status *)",
+      "Bash(unity recompile *)",
+      "Bash(unity command console *)",
+      "Bash(unity command capture *)",
+      "Bash(unity command editor.playmode *)",
+      "PowerShell(unity status *)",
+      "PowerShell(unity recompile *)",
+      "PowerShell(unity command console *)",
+      "PowerShell(unity command capture *)",
+      "PowerShell(unity command editor.playmode *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git lfs fsck *)",
+      "Bash(bash .claude/scripts/check-lfs-pointers.sh*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-unity-yaml.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
