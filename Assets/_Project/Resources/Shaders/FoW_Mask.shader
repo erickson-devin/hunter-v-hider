@@ -1,39 +1,30 @@
 Shader "Custom/FoW_Mask"
 {
+    // Draws nothing. It is the material on a vision mesh that has no other: the mesh exists to be
+    // stamped into the fog textures by FogOfWarManager, not to be seen by the main camera.
+    // (It used to write a stencil bit for Custom/FoW_Shadow, a URP-only shader that is gone.)
     Properties { }
     SubShader
     {
-        // Render before the shadow quad
-        Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" "Queue"="Transparent-1" }
+        Tags { "RenderType"="Opaque" "Queue"="Transparent-1" }
         Pass
         {
             ColorMask 0
             ZWrite Off
             ZTest Always
-            Stencil
-            {
-                Ref 1
-                Comp Always
-                Pass Replace
-            }
 
-            HLSLPROGRAM
+            CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "UnityCG.cginc"
 
-            struct Attributes { float4 positionOS : POSITION; };
-            struct Varyings { float4 positionHCS : SV_POSITION; };
-
-            Varyings vert(Attributes input)
+            float4 vert(float4 vertex : POSITION) : SV_POSITION
             {
-                Varyings output;
-                output.positionHCS = TransformObjectToHClip(input.positionOS.xyz);
-                return output;
+                return UnityObjectToClipPos(vertex);
             }
 
-            half4 frag(Varyings input) : SV_Target { return half4(0,0,0,0); }
-            ENDHLSL
+            fixed4 frag() : SV_Target { return fixed4(0, 0, 0, 0); }
+            ENDCG
         }
     }
 }

@@ -38,7 +38,7 @@ namespace HunterVsHider.Weapons
 
             if (impactSFX == null)
             {
-                impactSFX = CreateSynthImpact("KnifeImpact", 300f, 0.1f);
+                impactSFX = HunterVsHider.Effects.GameAudio.Clip(HunterVsHider.Effects.Sfx.ImpactWall);
             }
         }
 
@@ -152,20 +152,6 @@ namespace HunterVsHider.Weapons
             {
                 audioSource.PlayOneShot(impactSFX, 0.7f);
             }
-        }
-
-        private AudioClip CreateSynthImpact(string name, float freq, float duration)
-        {
-            int sampleRate = 44100;
-            int samples = (int)(sampleRate * duration);
-            AudioClip clip = AudioClip.Create(name, samples, 1, sampleRate, false);
-            float[] data = new float[samples];
-            for (int i = 0; i < samples; i++)
-            {
-                data[i] = Mathf.Sin(2 * Mathf.PI * freq * i / sampleRate) * (1f - ((float)i / samples));
-            }
-            clip.SetData(data, 0);
-            return clip;
         }
     }
 }

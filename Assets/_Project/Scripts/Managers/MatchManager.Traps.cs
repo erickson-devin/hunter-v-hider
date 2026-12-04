@@ -307,6 +307,7 @@ namespace HunterVsHider.Managers
         private void TrapAlarmClientRpc(Vector3 pos, RpcParams rpcParams)
         {
             HunterVsHider.UI.PingOverlay.Show(pos, TrapPingAmber, "TRIPWIRE", 3f);
+            HunterVsHider.Effects.GameAudio.PlayTrapAlarm(pos);
         }
 
         [Rpc(SendTo.Everyone, InvokePermission = RpcInvokePermission.Server)]
@@ -318,6 +319,9 @@ namespace HunterVsHider.Managers
 
             var localObj = nm.LocalClient.PlayerObject;
             if (localObj == null) return;
+
+            // A sprung snare is no secret: it snaps shut loudly and is drawn for everyone.
+            HunterVsHider.Effects.GameAudio.PlaySnare(pos);
 
             if (nm.LocalClientId == victimClientId)
             {
