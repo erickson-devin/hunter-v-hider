@@ -23,9 +23,7 @@ namespace HunterVsHider.EditorScripts
             Material floorMat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             if (floorMat == null)
             {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-                if (shader == null) shader = Shader.Find("Standard");
-                floorMat = new Material(shader);
+                floorMat = new Material(Shader.Find("Standard"));
                 floorMat.color = new Color(0.031f, 0.043f, 0.071f, 1f); // Near-black tactical shade (#080B12)
                 if (floorMat.HasProperty("_Smoothness")) floorMat.SetFloat("_Smoothness", 0.15f);
                 AssetDatabase.CreateAsset(floorMat, matPath);

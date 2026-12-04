@@ -26,11 +26,9 @@ namespace HunterVsHider.EditorScripts
             Material wallMat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             if (wallMat == null)
             {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-                if (shader == null) shader = Shader.Find("Standard");
-                wallMat = new Material(shader);
+                wallMat = new Material(Shader.Find("Standard"));
                 wallMat.color = new Color(0.075f, 0.098f, 0.141f, 1f); // Dark tactical navy/slate (#131924)
-                if (wallMat.HasProperty("_Smoothness")) wallMat.SetFloat("_Smoothness", 0.25f);
+                if (wallMat.HasProperty("_Glossiness")) wallMat.SetFloat("_Glossiness", 0.25f);
                 AssetDatabase.CreateAsset(wallMat, matPath);
                 Debug.Log($"[SetupTaskArenaCleanup] Created Material: {matPath}");
             }

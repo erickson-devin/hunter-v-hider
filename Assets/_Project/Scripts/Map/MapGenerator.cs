@@ -160,9 +160,7 @@ namespace HunterVsHider.Map
 #endif
             if (mat == null)
             {
-                Shader shader = Shader.Find("Standard");
-                if (shader == null) shader = Shader.Find("Universal Render Pipeline/Lit");
-                mat = new Material(shader);
+                mat = new Material(Shader.Find("Standard"));
                 mat.color = new Color(0.533f, 0.533f, 0.533f, 1f); // #888888 Light Grey
                 if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0f);
                 if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0f);

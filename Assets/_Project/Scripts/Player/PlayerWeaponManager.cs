@@ -455,16 +455,25 @@ namespace HunterVsHider.Player
                     break;
             }
 
-            AttackEffectsClientRpc((byte)data.weaponType, origin, direction, ends, hitMask);
+            AttackEffectsClientRpc((byte)data.weaponType, (byte)slotIndex, origin, direction, ends, hitMask);
 
             // Attacking is loud: the other team gets a ping (MatchManager.Noise).
             if (match != null) match.ServerReportAttackNoise(this, origin);
         }
 
-        /// <summary>Cosmetic only: tracers, muzzle flash, slash arc, thrown knife and hit sparks on every client.</summary>
+        /// <summary>
+        /// Cosmetic only: the sound of the attack, and the tracers, muzzle flash, slash arc, thrown knife and
+        /// hit sparks, on every client. The slot says which weapon it was (every peer builds the same loadout).
+        /// </summary>
         [Rpc(SendTo.Everyone, InvokePermission = RpcInvokePermission.Server)]
-        private void AttackEffectsClientRpc(byte weaponType, Vector3 origin, Vector3 direction, Vector3[] ends, int hitMask)
+        private void AttackEffectsClientRpc(byte weaponType, byte slot, Vector3 origin, Vector3 direction, Vector3[] ends, int hitMask)
         {
+            WeaponData data = (weaponSlots != null && slot < weaponSlots.Length && weaponSlots[slot] != null)
+                ? weaponSlots[slot].weaponData
+                : null;
+
+            // Sound does not depend on seeing the attacker; the visuals do.
+            HunterVsHider.Effects.GameAudio.PlayAttack(this, data, (WeaponType)weaponType, origin, ends, hitMask);
             HunterVsHider.Effects.CombatEffects.PlayAttack(this, (WeaponType)weaponType, origin, direction, ends, hitMask);
         }
 

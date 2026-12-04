@@ -21,10 +21,6 @@ namespace HunterVsHider.EditorScripts
             Directory.CreateDirectory("Assets/_Project/Prefabs");
 
             Shader standardShader = Shader.Find("Standard");
-            if (standardShader == null)
-            {
-                standardShader = Shader.Find("Universal Render Pipeline/Lit");
-            }
 
             // 1. Recover Mat_TacticalFloor (Dark Grey #333333, Smoothness = 0)
             string floorMatPath = "Assets/_Project/Materials/Mat_TacticalFloor.mat";

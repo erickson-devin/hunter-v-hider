@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.6f1**, Netcode for GameObjects (NGO) over Unity Relay. **Rendering is the Built-in pipeline**: the URP package is installed but no pipeline asset is assigned (`GraphicsSettings.currentRenderPipeline` is null), so use `Standard` / built-in shaders. `Universal Render Pipeline/*` shaders render magenta. The main scene is `Assets/_Project/Scenes/Tactical_Main.unity`, which is the only scene in the build. Game code lives in `Assets/_Project/Scripts` (namespaces `HunterVsHider.*`). There are no asmdefs, so everything compiles into `Assembly-CSharp` / `Assembly-CSharp-Editor`.
+Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.6f1**, Netcode for GameObjects (NGO) over Unity Relay. **Rendering is the Built-in pipeline**, by decision: the URP package has been removed, so use `Standard` / built-in shaders (`CGPROGRAM` + `UnityCG.cginc`). Nothing may include `Packages/com.unity.render-pipelines.*` or look up a `Universal Render Pipeline/*` shader. The main scene is `Assets/_Project/Scenes/Tactical_Main.unity`, which is the only scene in the build. Game code lives in `Assets/_Project/Scripts` (namespaces `HunterVsHider.*`). There are no asmdefs, so everything compiles into `Assembly-CSharp` / `Assembly-CSharp-Editor`.
 
 ## Game design
 
@@ -38,7 +38,7 @@ Hunter v Hider: a top-down asymmetric multiplayer tactical game. Unity **6000.5.
 - **Police:** three slots (rifle, shotgun, pistol) with raycast firearms, ammo and reloads, plus sprint.
 - **Assassin:** a melee slash and networked throwing knives.
 
-**Current state:** a gray-box prototype with placeholder shaders and synthesized SFX. Win conditions, match end, return-to-lobby, traps, movable cover, noise pings and combat effects are implemented (see Architecture).
+**Current state:** a gray-box prototype with placeholder shaders and generated (not recorded) sound effects. Win conditions, match end, return-to-lobby, traps, movable cover, noise pings and combat effects are implemented (see Architecture).
 
 ## Working with the Editor (Unity CLI + Pipeline bridge)
 
@@ -141,7 +141,7 @@ Several layers work together, and some of them came from different branches:
 - `Vision/FogOfWarManager`: stamps every FOV mesh into render textures with a CommandBuffer (`FoW_Stamp` / `FoW_Accumulate` shaders), keeps a persistent discovery buffer, sets the `_FogOfWarTex` / `_FoWArenaMin` / `_FoWArenaSize` shader globals, and drives a screen-darkness quad under the main camera. It also exposes `fovMaskRT` / `OnFoWTextureReady`, which `UI/MiniMapUI` consumes.
 - `Vision/FogMemoryManager`: a separate memory/decay render-texture pipeline. When it is present, `FogOfWarManager.fovMaskRT` prefers its mask.
 - `Vision/DynamicFOV`: networked per-weapon FOV profiles (angle and distance change with the equipped weapon).
-- Shaders are in `Assets/_Project/Shaders` (stamp/accumulate/mask) and `Assets/_Project/Materials` (3-tier FoW, screen-space, minimap overlay, memory decay).
+- Shaders found by name are in `Assets/_Project/Resources/Shaders` (stamp, accumulate, mask, screen-space, minimap overlay, memory decay); the rest are in `Assets/_Project/Materials` (3-tier FoW, Assassin radius, flashlight).
 - `Gameplay/TargetVisibility` shows or hides enemies based on `FogOfWarManager.IsPositionVisible`.
 - **What's drawn on screen comes from the scene's `FogOfWarManager` GameObject** (Camera + `FoW_PostProcessFeature` + `DynamicFog`, from the networking branch). That object has no `FogOfWarManager` *component*. The `FogOfWarManager` class is created lazily at runtime as `_FogOfWarManager` and is used only for visibility queries and the minimap mask. Its legacy `FoW_ScreenDarkness` quad is off (`drawScreenDarknessOverlay = false`) because it blacked out the Assassin's prep god view. `Player.prefab` also carries a `FogOfWarManager` component. The singleton's `Awake` removes only that duplicate component, never its GameObject.
 
@@ -160,7 +160,7 @@ Several layers work together, and some of them came from different branches:
 - It limits fire rate with one token bucket shared by all slots (so swapping weapons cannot multiply it) and tracks ammunition itself. Reloading is client-local, so a pause in all firing of about one reload time counts as a reload.
 - It then runs the hit test (`ServerHitscan` / `ServerMeleeSlash`) and calls `HealthComponent.ApplyDamageServerSide`. There is no RPC that applies damage directly; don't add one.
 - No lag compensation: hits are judged against where the server sees the target. Friendly fire is on.
-- After the hit test the server sends `AttackEffectsClientRpc` (where each ray or slash ended, and which ends were players). `Effects/CombatEffects.PlayAttack` draws the muzzle flash, tracers, slash arc, thrown knife and sparks from pooled sprites. It is cosmetic, and a client only draws an attacker's effects when it can see that attacker.
+- After the hit test the server sends `AttackEffectsClientRpc` (the weapon slot, where each ray or slash ended, and which ends were players). `Effects/CombatEffects.PlayAttack` draws the muzzle flash, tracers, slash arc, thrown knife and sparks from pooled sprites. It is cosmetic, and a client only draws an attacker's effects when it can see that attacker. The same RPC plays the attack's sound through `GameAudio.PlayAttack`, which does not depend on seeing the attacker.
 
 ### Character sprites
 Players are drawn as flat top-down sprites, not the prefab's capsule.
@@ -169,6 +169,19 @@ Players are drawn as flat top-down sprites, not the prefab's capsule.
 - `Player/PlayerSpriteVisual` is added at runtime by `PlayerNetworkState.OnNetworkSpawn`, so `Player.prefab` is untouched. It creates a `CharacterSprite` child, picks the sprite from role and `IsAlive`, and hides the capsule and (on death) the weapon meshes with `forceRenderingOff`. It never touches `Renderer.enabled`, which `PlayerVisibilityManager` owns. If the sprites are missing it keeps the capsule.
 - `HealthComponent`'s death dimming skips `SpriteRenderer`s; the down pose is the death visual.
 - **Weapons** are sprites too: `python Tools/Art/generate_weapon_sprites.py` writes `rifle`, `shotgun`, `pistol`, `knife` and `throwing_knife` to `Resources/Sprites/Weapons/` (each points image-up and fills its canvas). `PlayerSpriteVisual` draws the held one in a `WeaponSprite` child, chosen from role and `selectedWeaponID`, and force-hides the prefab's placeholder gun meshes. The coloured `Weapon_VisualBlock` cube in `PlayerNetworkState.UpdateWeaponVisual` is now only the fallback when that art is missing.
+
+### Audio
+Every sound goes through `Effects/GameAudio` (static, with a `_GameAudio` runner that owns a pool of 2D AudioSources).
+- The clips are generated: `python Tools/Audio/generate_sfx.py` (standard library only, seeded) writes WAVs to `Assets/_Project/Resources/Audio/`. Edit the script and rerun it. `GameAudio` loads clips by file name, so a recording with the same name replaces a generated sound.
+- `GameAudio.PlayAt` works out volume and pan from the listening player (the spectated teammate while dead; the camera for an Assassin scouting in prep). Unity's 3D rolloff is not used, because the AudioListener is on a camera high above the map.
+- **Who hears what is decided on each client and nothing is networked:**
+  - Attacks (gunfire, slash, thrown knife, impacts): everyone, quieter with distance. Gunfire keeps a minimum volume across the whole map.
+  - Footsteps come from watching each player object move. You always hear your own and your team's. Assassins hear Police within about 14 m. Police hear an Assassin only above 6.5 m/s, the same threshold as the sprint noise ping.
+  - Prep's last five seconds, the breach, and win or lose are not positional.
+  - Tripwire alarm (Assassins only, it rides on `TrapAlarmClientRpc`) and the snare snap (everyone in range).
+- `Weapon` plays the holder's own shot, reload and dry-fire at once (`PlayLocal`); other clients hear the shot from `AttackEffectsClientRpc`, which skips the fire sound for the owner. `GameAudio.AttackSfx` picks the fire sound from the weapon's name, because the shotgun currently fires one pellet.
+- `GameAudio.PlayedCount` / `LastPlayed` exist so a test can check the rules from `script eval`.
+- Master volume is `AudioListener.volume`, set by `GameSettings`.
 
 ### Effect, trap and cover art
 `python Tools/Art/generate_gameplay_sprites.py` writes `Resources/Sprites/Effects/` (`muzzle_flash`, `tracer`, `slash_arc`, `hit_spark`, `wall_spark`, `ping_ring`), `Resources/Sprites/Traps/` (`alarm`, `snare`, `snare_sprung`) and `Resources/Tiles/crate_top`. Same rules as the other art scripts: edit the script and rerun it.

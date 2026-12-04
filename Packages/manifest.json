@@ -15,12 +15,12 @@
     "com.unity.inputsystem": "1.19.0",
     "com.unity.multiplayer.center": "1.0.1",
     "com.unity.netcode.gameobjects": "2.13.1",
-    "com.unity.render-pipelines.universal": "17.6.0",
-    "com.unity.test-framework": "1.7.0",
-    "com.unity.timeline": "1.8.12",
+    "com.unity.pipeline": "1.0.0",
     "com.unity.services.authentication": "3.3.4",
     "com.unity.services.core": "1.14.0",
     "com.unity.services.relay": "1.1.1",
+    "com.unity.test-framework": "1.7.0",
+    "com.unity.timeline": "1.8.12",
     "com.unity.ugui": "2.5.0",
     "com.unity.visualscripting": "1.9.11",
     "com.veriorpies.parrelsync": "https://github.com/VeriorPies/ParrelSync.git?path=/ParrelSync",
@@ -55,7 +55,6 @@
     "com.unity.modules.vehicles": "1.0.0",
     "com.unity.modules.video": "1.0.0",
     "com.unity.modules.wind": "1.0.0",
-    "com.unity.modules.xr": "1.0.0",
-    "com.unity.pipeline": "1.0.0"
+    "com.unity.modules.xr": "1.0.0"
   }
 }

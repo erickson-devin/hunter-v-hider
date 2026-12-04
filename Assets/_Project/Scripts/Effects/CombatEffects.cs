@@ -28,6 +28,8 @@ namespace HunterVsHider.Effects
         private const float SparkLife = 0.15f;
         private const float KnifeLength = 0.6f;
         private const float KnifeSpeed = 45f;
+        /// <summary>For GameAudio: the knife's impact sound waits for the flight.</summary>
+        public const float KnifeFlightSpeed = KnifeSpeed;
         private const float KnifeSpinDegreesPerSecond = 1440f;
         private const float SlashOuterRadius = 2.3f;
         // The crescent's outer edge sits at 0.75 m of the sprite's 0.8 m half-size.

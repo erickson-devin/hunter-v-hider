@@ -622,22 +622,11 @@ namespace HunterVsHider.Player
             mat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(path);
             #endif
 
-            // No render pipeline asset is assigned, so the Built-in pipeline is what actually renders,
-            // and URP shaders (which the Mat_Weapon_* assets use) draw magenta under it.
-            bool builtInPipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline == null;
-            if (mat != null && builtInPipeline && mat.shader != null &&
-                mat.shader.name.StartsWith("Universal Render Pipeline"))
-            {
-                mat = null;
-            }
-
             if (mat == null)
             {
                 if (!runtimeColorMaterials.TryGetValue(matName, out mat) || mat == null)
                 {
-                    Shader shader = builtInPipeline ? Shader.Find("Standard") : Shader.Find("Universal Render Pipeline/Lit");
-                    if (shader == null) shader = Shader.Find("Standard");
-                    mat = new Material(shader) { name = matName };
+                    mat = new Material(Shader.Find("Standard")) { name = matName };
                     mat.color = color;
                     runtimeColorMaterials[matName] = mat;
                 }

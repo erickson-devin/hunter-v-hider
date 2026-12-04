@@ -103,45 +103,23 @@ namespace HunterVsHider.Weapons
                 if (weaponData.dryFireSFX != null) dryFireSFX = weaponData.dryFireSFX;
                 if (weaponData.impactSFX != null) impactSFX = weaponData.impactSFX;
             }
-
-            if (fireSFX == null) fireSFX = CreateGunshotClip("Gunshot_Procedural", 160f, 0.18f);
-            if (reloadSFX == null) reloadSFX = CreateSynthClip("Reload", 220f, 0.4f);
-            if (dryFireSFX == null) dryFireSFX = CreateSynthClip("DryFire", 880f, 0.05f);
-            if (impactSFX == null) impactSFX = CreateSynthClip("Impact", 100f, 0.15f);
         }
 
-        protected AudioClip CreateGunshotClip(string clipName, float frequency, float duration)
+        /// <summary>
+        /// Local feedback for the player holding the weapon. A clip assigned on the weapon or its data
+        /// wins; otherwise the shared game sound is used (Effects/GameAudio). Other clients hear the
+        /// attack through GameAudio.PlayAttack once the server has accepted it.
+        /// </summary>
+        protected void PlayLocal(AudioClip assigned, HunterVsHider.Effects.Sfx fallback, float volume)
         {
-            int sampleRate = 44100;
-            int samples = (int)(sampleRate * duration);
-            AudioClip clip = AudioClip.Create(clipName, samples, 1, sampleRate, false);
-            float[] data = new float[samples];
-            for (int i = 0; i < samples; i++)
-            {
-                float t = (float)i / samples;
-                float env = Mathf.Exp(-t * 14f);
-                float noise = (Random.value * 2f - 1f) * 0.65f;
-                float punch = Mathf.Sin(2 * Mathf.PI * frequency * (1f - t * 0.6f) * i / sampleRate) * 0.35f;
-                data[i] = (noise + punch) * env;
-            }
-            clip.SetData(data, 0);
-            return clip;
+            if (audioSource == null) return;
+            AudioClip clip = assigned != null ? assigned : HunterVsHider.Effects.GameAudio.Clip(fallback);
+            if (clip != null) audioSource.PlayOneShot(clip, volume);
         }
 
-        protected AudioClip CreateSynthClip(string clipName, float frequency, float duration)
+        protected void PlayLocalAttack(float volume)
         {
-            int sampleRate = 44100;
-            int samples = (int)(sampleRate * duration);
-            AudioClip clip = AudioClip.Create(clipName, samples, 1, sampleRate, false);
-            float[] data = new float[samples];
-            for (int i = 0; i < samples; i++)
-            {
-                data[i] = Mathf.Sin(2 * Mathf.PI * frequency * i / sampleRate);
-                float envelope = 1f - ((float)i / samples);
-                data[i] *= envelope * 0.5f;
-            }
-            clip.SetData(data, 0);
-            return clip;
+            PlayLocal(FireSFX, HunterVsHider.Effects.GameAudio.AttackSfx(weaponData), volume);
         }
 
         protected virtual void OnDisable()
@@ -198,44 +176,11 @@ namespace HunterVsHider.Weapons
             if (Time.time < nextTimeToFire) return;
             nextTimeToFire = Time.time + rate;
 
-            // Melee Audio Swing
-            if (fireSFX != null && audioSource != null)
-            {
-                audioSource.PlayOneShot(fireSFX, 0.7f);
-            }
+            PlayLocalAttack(0.7f);
 
-            float range = (weaponData != null) ? weaponData.meleeRange : 1.8f;
-            float arcAngle = (weaponData != null) ? weaponData.meleeArcAngle : 90.0f;
-
-            Vector3 origin = (muzzlePoint != null) ? muzzlePoint.position : transform.position;
             Vector3 forward = transform.root.forward;
 
-            // Local prediction for the impact sound only.
-            int layerMask = ~LayerMask.GetMask("Ignore Raycast", "UI");
-            Collider[] hits = Physics.OverlapSphere(origin, range, layerMask, QueryTriggerInteraction.Ignore);
-
-            bool hitAny = false;
-            foreach (var col in hits)
-            {
-                if (col.gameObject == gameObject || col.transform.IsChildOf(transform.root)) continue;
-
-                Vector3 toTarget = col.bounds.center - origin;
-                toTarget.y = 0f;
-
-                if (toTarget.magnitude <= 0.05f || Vector3.Angle(forward, toTarget.normalized) <= arcAngle * 0.5f)
-                {
-                    if (col.GetComponentInParent<HunterVsHider.Player.HealthComponent>() != null)
-                    {
-                        hitAny = true;
-                    }
-                }
-            }
-
-            if (hitAny && impactSFX != null && audioSource != null)
-            {
-                audioSource.PlayOneShot(impactSFX, 0.8f);
-            }
-
+            // The hit sound comes back with the server's result (GameAudio.PlayAttack).
             RequestServerAttack(forward);
         }
 
@@ -243,10 +188,7 @@ namespace HunterVsHider.Weapons
         {
             if (currentAmmo <= 0 && MaxAmmo > 0)
             {
-                if (dryFireSFX != null && audioSource != null)
-                {
-                    audioSource.PlayOneShot(dryFireSFX, 0.5f);
-                }
+                PlayLocal(dryFireSFX, HunterVsHider.Effects.Sfx.DryFire, 0.5f);
                 return;
             }
 
@@ -254,10 +196,7 @@ namespace HunterVsHider.Weapons
             if (Time.time < nextTimeToFire) return;
             nextTimeToFire = Time.time + rate;
 
-            if (fireSFX != null && audioSource != null)
-            {
-                audioSource.PlayOneShot(fireSFX, 0.8f);
-            }
+            PlayLocalAttack(0.8f);
 
             if (!IsInfiniteAmmo && MaxAmmo > 0)
             {
@@ -276,10 +215,7 @@ namespace HunterVsHider.Weapons
         {
             if (currentAmmo <= 0 && MaxAmmo > 0)
             {
-                if (dryFireSFX != null && audioSource != null)
-                {
-                    audioSource.PlayOneShot(dryFireSFX, 0.5f);
-                }
+                PlayLocal(dryFireSFX, HunterVsHider.Effects.Sfx.DryFire, 0.5f);
                 return;
             }
 
@@ -287,78 +223,14 @@ namespace HunterVsHider.Weapons
             if (Time.time < nextTimeToFire) return;
             nextTimeToFire = Time.time + rate;
 
-            // Audio
-            if (fireSFX != null && audioSource != null)
-            {
-                audioSource.PlayOneShot(fireSFX, 0.8f);
-            }
+            PlayLocalAttack(0.8f);
 
             if (!IsInfiniteAmmo && MaxAmmo > 0)
             {
                 currentAmmo--;
             }
 
-            float range = (weaponData != null) ? weaponData.maxRange : 30.0f;
-            int pelletCount = (weaponData != null) ? Mathf.Max(1, weaponData.pellets) : 1;
-            float spreadAngle = (weaponData != null) ? weaponData.spreadAngle : 0.0f;
-
-            Vector3 origin = (muzzlePoint != null) ? muzzlePoint.position : transform.position;
             Vector3 forward = (muzzlePoint != null) ? muzzlePoint.forward : transform.forward;
-
-            // Capture 2D aim vector toward mouse cursor world position
-            Vector3 aimDirection = forward;
-            aimDirection.y = 0f;
-
-            if (Camera.main != null)
-            {
-                Ray mouseRay = Camera.main.ScreenPointToRay(Input.mousePosition);
-                Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, 0.5f, 0f));
-                if (groundPlane.Raycast(mouseRay, out float enter))
-                {
-                    Vector3 mouseWorldPosition = mouseRay.GetPoint(enter);
-                    Vector3 calculatedAim = (mouseWorldPosition - origin).normalized;
-                    calculatedAim.y = 0f;
-                    if (calculatedAim.sqrMagnitude > 0.001f)
-                    {
-                        aimDirection = calculatedAim.normalized;
-                    }
-                }
-            }
-
-            // Local rays below are cosmetic (impact sound, debug lines).
-            int layerMask = ~LayerMask.GetMask("Ignore Raycast", "UI");
-
-            for (int p = 0; p < pelletCount; p++)
-            {
-                Vector3 shotDir = forward;
-                if (spreadAngle > 0.01f && pelletCount > 1)
-                {
-                    float randX = Random.Range(-spreadAngle, spreadAngle) * 0.5f;
-                    float randY = Random.Range(-spreadAngle, spreadAngle) * 0.5f;
-                    shotDir = Quaternion.Euler(randX, randY, 0f) * forward;
-                }
-
-                if (Physics.Raycast(origin, shotDir, out RaycastHit hit, range, layerMask, QueryTriggerInteraction.Ignore))
-                {
-                    if (p == 0 && impactSFX != null)
-                    {
-                        AudioSource.PlayClipAtPoint(impactSFX, hit.point, 0.6f);
-                    }
-
-                    // If raycast hits Layer 7 (Obstacle), play impact and terminate
-                    if (hit.collider.gameObject.layer == 7 || hit.collider.CompareTag("Obstacle"))
-                    {
-                        Debug.DrawRay(origin, hit.point - origin, Color.gray, 2.0f);
-                        continue;
-                    }
-
-                    Debug.DrawRay(origin, hit.point - origin, Color.red, 2.0f);
-                }
-                else
-                {
-                    Debug.DrawRay(origin, shotDir * range, Color.red, 2.0f);
-                }
-            }
 
             // One request per trigger pull; the server rolls its own pellet spread.
             RequestServerAttack(forward);
@@ -391,10 +263,7 @@ namespace HunterVsHider.Weapons
         {
             isReloading = true;
 
-            if (reloadSFX != null && audioSource != null)
-            {
-                audioSource.PlayOneShot(reloadSFX, 0.7f);
-            }
+            PlayLocal(reloadSFX, HunterVsHider.Effects.Sfx.Reload, 0.7f);
 
             float time = (weaponData != null) ? weaponData.reloadTime : 1.5f;
             yield return new WaitForSeconds(time);
