@@ -91,7 +91,7 @@ namespace HunterVsHider.EditorScripts
             RenderTexture fovMaskRT = AssetDatabase.LoadAssetAtPath<RenderTexture>("Assets/_Project/Materials/FoVMask_RT.renderTexture");
             postProcessFeature.fovMaskRT = fovMaskRT;
 
-            Shader fowShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Materials/FoW_ScreenSpace.shader");
+            Shader fowShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Resources/Shaders/FoW_ScreenSpace.shader");
             if (fowShader == null) fowShader = Shader.Find("HunterVsHider/FoW_ScreenSpace");
             postProcessFeature.fowShader = fowShader;
 

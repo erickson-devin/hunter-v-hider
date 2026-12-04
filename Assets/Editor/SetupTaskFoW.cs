@@ -256,7 +256,7 @@ public class SetupTaskFoW
                     fowFeature = mainCam.gameObject.AddComponent<FoW_PostProcessFeature>();
                     sceneDirty = true;
                 }
-                Shader screenShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Materials/FoW_ScreenSpace.shader");
+                Shader screenShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Resources/Shaders/FoW_ScreenSpace.shader");
                 if (fowFeature.fowShader != screenShader)
                 {
                     fowFeature.fowShader = screenShader;

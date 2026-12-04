@@ -160,6 +160,16 @@ namespace HunterVsHider.UI
             var nm = NetworkManager.Singleton;
             NetworkObject playerObject = (nm != null && nm.LocalClient != null) ? nm.LocalClient.PlayerObject : null;
 
+            // A dead player watching a teammate gets that teammate's vitals and weapon.
+            viewingOther = false;
+            var spectator = SpectatorController.Instance;
+            if (playerObject != null && spectator != null && spectator.IsSpectating &&
+                spectator.CurrentTarget != null && spectator.CurrentTarget.NetworkObject != null)
+            {
+                playerObject = spectator.CurrentTarget.NetworkObject;
+                viewingOther = true;
+            }
+
             if (playerObject == null)
             {
                 if (!ReferenceEquals(cachedPlayerObject, null))
@@ -274,6 +284,9 @@ namespace HunterVsHider.UI
             healthText.text = $"HP {hpShown} / {maxShown}";
         }
 
+        /// <summary>True while the HUD shows a spectated teammate instead of the local player.</summary>
+        private bool viewingOther;
+
         private void RefreshWeapon()
         {
             Weapon weapon = localWeapons != null ? localWeapons.ActiveWeapon : null;
@@ -287,7 +300,8 @@ namespace HunterVsHider.UI
 
             RefreshSlots(slot);
 
-            bool reloading = data != null && weapon.IsReloading;
+            // Ammunition and reloads are local to the owner, so for a teammate only the weapon is shown.
+            bool reloading = data != null && !viewingOther && weapon.IsReloading;
             if (!reloading)
             {
                 reloadingWeapon = null;
@@ -309,6 +323,10 @@ namespace HunterVsHider.UI
             else if (reloading)
             {
                 mode = AmmoMode.Reloading;
+            }
+            else if (viewingOther)
+            {
+                mode = AmmoMode.None;
             }
             else if (data.weaponType == WeaponType.Melee || data.isInfiniteAmmo || data.maxAmmo <= 0)
             {
@@ -379,7 +397,7 @@ namespace HunterVsHider.UI
                     break;
 
                 default:
-                    ammoText.text = "--";
+                    ammoText.text = viewingOther ? string.Empty : "--";
                     ammoText.fontSize = 40f;
                     ammoText.color = UIKit.TextDim;
                     ammoHint.text = string.Empty;

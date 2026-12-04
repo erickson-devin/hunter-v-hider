@@ -210,7 +210,11 @@ namespace HunterVsHider.Cameras
             // - During CombatPhase: look-ahead offset is gated behind holding Right Mouse Button (ADS).
             // - During Lobby and PrepPhase: look-ahead offset is always active based on cursor position.
             bool isCombatPhase = matchMgr != null && matchMgr.CurrentState == MatchState.CombatPhase;
-            bool shouldApplyLookAhead = !HunterVsHider.UI.GameInput.Blocked && (!isCombatPhase || Input.GetMouseButton(1));
+            // Not while spectating: the mouse buttons cycle targets there, and the view belongs to the teammate.
+            var spectator = HunterVsHider.Player.SpectatorController.Instance;
+            bool spectating = spectator != null && spectator.IsSpectating;
+            bool shouldApplyLookAhead = !spectating && !HunterVsHider.UI.GameInput.Blocked &&
+                                        (!isCombatPhase || Input.GetMouseButton(1));
 
             if (shouldApplyLookAhead && cam != null)
             {
