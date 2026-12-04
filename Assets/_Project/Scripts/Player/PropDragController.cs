@@ -300,30 +300,15 @@ namespace HunterVsHider.Player
             ghost.SetActive(false);
         }
 
-        private void OnGUI()
+        /// <summary>One rich-text line about the drag in progress or the last refused move, for UI/PrepScreen. Empty when there is nothing to say.</summary>
+        public static string StatusLine
         {
-            if (!IsLocalAssassinInPrep()) return;
-
-            GUI.backgroundColor = new Color(0.12f, 0.06f, 0.08f, 0.95f);
-            GUILayout.BeginArea(new Rect(410, Screen.height - 250, 300, 100), GUI.skin.box);
-
-            GUILayout.Label("<size=14><b>COVER</b></size>");
-            GUILayout.Label("<size=11>Drag crates with LMB</size>");
-            GUILayout.Label("<size=11>R rotates · RMB cancels</size>");
-
-            if (!string.IsNullOrEmpty(message) && Time.unscaledTime < messageUntil)
+            get
             {
-                GUILayout.Label($"<color=#FF5555><size=11>{message}</size></color>");
+                if (!string.IsNullOrEmpty(message) && Time.unscaledTime < messageUntil) return "<color=#FF5A5A>" + message + "</color>";
+                if (_instance == null || _instance.dragged == null) return string.Empty;
+                return _instance.ghostValid ? "<color=#4DD980>Release to place</color>" : "<color=#FF5A5A>Blocked here</color>";
             }
-            else if (dragged != null)
-            {
-                GUILayout.Label(ghostValid
-                    ? "<color=#00FF66><size=11>Release to place</size></color>"
-                    : "<color=#FF3333><size=11>Blocked here</size></color>");
-            }
-
-            GUILayout.EndArea();
-            GUI.backgroundColor = Color.white;
         }
     }
 }

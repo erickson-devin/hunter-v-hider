@@ -1,34 +1,36 @@
 using UnityEngine;
-using HunterVsHider.Gameplay;
 
-[RequireComponent(typeof(TargetVisibility))]
-public class TargetDummy : MonoBehaviour, IDamageable
+namespace HunterVsHider.Gameplay
 {
-    [SerializeField] private float maxHealth = 100f;
-    private float currentHealth;
-
-    private void Awake()
+    [RequireComponent(typeof(TargetVisibility))]
+    public class TargetDummy : MonoBehaviour, IDamageable
     {
-        if (GetComponent<TargetVisibility>() == null)
+        [SerializeField] private float maxHealth = 100f;
+        private float currentHealth;
+
+        private void Awake()
         {
-            gameObject.AddComponent<TargetVisibility>();
+            if (GetComponent<TargetVisibility>() == null)
+            {
+                gameObject.AddComponent<TargetVisibility>();
+            }
         }
-    }
 
-    private void Start()
-    {
-        currentHealth = maxHealth;
-    }
-
-    public void TakeDamage(float damage)
-    {
-        currentHealth -= damage;
-        Debug.Log($"[{gameObject.name}] Took {damage} damage! Remaining Health: {currentHealth}/{maxHealth}");
-
-        if (currentHealth <= 0f)
+        private void Start()
         {
-            Debug.Log($"[{gameObject.name}] Destroyed!");
-            Destroy(gameObject);
+            currentHealth = maxHealth;
+        }
+
+        public void TakeDamage(float damage)
+        {
+            currentHealth -= damage;
+            Debug.Log($"[{gameObject.name}] Took {damage} damage! Remaining Health: {currentHealth}/{maxHealth}");
+
+            if (currentHealth <= 0f)
+            {
+                Debug.Log($"[{gameObject.name}] Destroyed!");
+                Destroy(gameObject);
+            }
         }
     }
 }

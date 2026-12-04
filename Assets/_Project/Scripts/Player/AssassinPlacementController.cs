@@ -34,6 +34,10 @@ namespace HunterVsHider.Player
         public Vector3 ConfirmedSpawnPosition => confirmedSpawnPosition;
         public bool HasConfirmedSpawn => confirmedSpawnPosition != Vector3.zero;
 
+        /// <summary>Where the marker is now and whether that spot is allowed. Shown by UI/PrepScreen.</summary>
+        public bool IsCandidateValid => isCandidateValid;
+        public Vector3 CandidatePosition => currentCandidatePosition;
+
         // Visual Indicator Hierarchy
         private GameObject indicatorRoot;
         private MeshRenderer indicatorRenderer;
@@ -366,35 +370,6 @@ namespace HunterVsHider.Player
             var localObj = NetworkManager.Singleton.LocalClient.PlayerObject;
             if (localObj == null) return null;
             return localObj.GetComponent<PlayerNetworkState>();
-        }
-
-        private void OnGUI()
-        {
-            if (!IsAssassinInPrepPhase()) return;
-
-            int mapSize = (MatchManager.Instance != null) ? MatchManager.Instance.SelectedMapSize : 50;
-            float minZ = - (mapSize * 0.5f) + (mapSize * 0.70f);
-
-            int panelW = 380;
-            int panelH = 110;
-            int x = 20;
-            int y = Screen.height - panelH - 30;
-
-            GUI.backgroundColor = new Color(0.12f, 0.06f, 0.08f, 0.95f);
-            GUILayout.BeginArea(new Rect(x, y, panelW, panelH), GUI.skin.box);
-
-            GUILayout.Label("<size=14><b>ASSASSIN SPAWN INSERTION</b></size>");
-            GUILayout.Label("<color=#FF8888><size=11>Click & drag the circular floor marker to select your starting spawn spot.</size></color>");
-            GUILayout.Space(4);
-
-            string statusText = isCandidateValid
-                ? $"<color=#00FF66><b>[VALID SPOT]</b> ({currentCandidatePosition.x:F1}m, {currentCandidatePosition.z:F1}m)</color>"
-                : $"<color=#FF3333><b>[INVALID SPOT]</b> (Must be in Top 30% [Z ≥ +{minZ:F0}m] and clear of walls)</color>";
-
-            GUILayout.Label($"<size=11>Status: {statusText}</size>");
-
-            GUILayout.EndArea();
-            GUI.backgroundColor = Color.white;
         }
     }
 }

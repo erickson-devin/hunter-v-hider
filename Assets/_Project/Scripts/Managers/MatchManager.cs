@@ -394,6 +394,7 @@ namespace HunterVsHider.Managers
             NoiseNetworkSpawn();
             ChatNetworkSpawn();
             ScoreNetworkSpawn();
+            BreachNetworkSpawn();
 
             // Process initial state immediately (crucial for late-joining clients)
             HandleMatchStateChanged(MatchState.WaitingForPlayers, currentMatchState.Value);
@@ -414,6 +415,7 @@ namespace HunterVsHider.Managers
             NoiseNetworkDespawn();
             ChatNetworkDespawn();
             ScoreNetworkDespawn();
+            BreachNetworkDespawn();
             if (NetworkManager != null) NetworkManager.OnClientConnectedCallback -= HandleClientConnectedServer;
             currentMatchState.OnValueChanged -= HandleMatchStateChanged;
             mapGenerationSeed.OnValueChanged -= HandleMapSeedChanged;
@@ -486,6 +488,7 @@ namespace HunterVsHider.Managers
 
             assassinsReadyEarly.Remove(clientId);
             assassinCustomSpawns.Remove(clientId);
+            ServerHandleBreachDisconnect(clientId);
 
             EvaluateWinCondition(clientId, MatchEndReason.Disconnect);
 
@@ -833,6 +836,9 @@ namespace HunterVsHider.Managers
         partial void ScoreNetworkDespawn();
         partial void ScoreServerStateEntered(MatchState state);
 
+        partial void BreachNetworkSpawn();
+        partial void BreachNetworkDespawn();
+
         partial void NoiseAwake();
         partial void NoiseNetworkSpawn();
         partial void NoiseNetworkDespawn();
@@ -854,8 +860,8 @@ namespace HunterVsHider.Managers
         private readonly Dictionary<ulong, Vector3> assassinCustomSpawns = new Dictionary<ulong, Vector3>();
 
         /// <summary>
-        /// Server RPC allowing a Police player to select a tactical South Breach Room during PrepPhase.
-        /// Performs atomic slot locking by registering the client into the room's player list and returning its IndexOf.
+        /// A Police player picks the breach room they enter from. PrepPhase only. The room index is clamped
+        /// to the map's rooms and the team is told (MatchManager.Breach).
         /// </summary>
         [Rpc(SendTo.Server)]
         public void SelectBreachRoomServerRpc(int roomIndex, RpcParams rpcParams = default)
@@ -865,37 +871,8 @@ namespace HunterVsHider.Managers
             PlayerNetworkState sender = GetPlayerState(senderClientId);
             if (sender == null || sender.Role != PlayerRole.Police) return;
 
-            int mapSize = selectedMapSize.Value > 0 ? selectedMapSize.Value : 50;
-            var breachPositions = GridManager.GetBreachSpawnPositions(mapSize);
-            var breachNames = GridManager.GetBreachRoomNames(mapSize);
-
-            if (breachPositions == null || breachPositions.Count == 0) return;
-
-            int clampedIndex = Mathf.Clamp(roomIndex, 0, breachPositions.Count - 1);
-            policeSelectedBreachRooms[senderClientId] = clampedIndex;
-
-            // Remove senderClientId from any previously selected room list in roomToPlayersMap
-            foreach (var kvp in roomToPlayersMap)
-            {
-                kvp.Value.Remove(senderClientId);
-            }
-
-            // Add senderClientId to roomToPlayersMap[clampedIndex]
-            if (!roomToPlayersMap.ContainsKey(clampedIndex))
-            {
-                roomToPlayersMap[clampedIndex] = new List<ulong>();
-            }
-            if (!roomToPlayersMap[clampedIndex].Contains(senderClientId))
-            {
-                roomToPlayersMap[clampedIndex].Add(senderClientId);
-            }
-
-            // Assign unique index (0..8) for every player in that room with zero duplicate indices
-            int assignedSlot = roomToPlayersMap[clampedIndex].IndexOf(senderClientId);
-            playerToSlotMap[senderClientId] = assignedSlot;
-
-            string roomName = (clampedIndex < breachNames.Count) ? breachNames[clampedIndex] : $"Room {clampedIndex}";
-            Debug.Log($"[PREP PHASE SLOT LOCK] Client {senderClientId} locked into Room {clampedIndex} ({roomName}), Slot {assignedSlot}");
+            if (!ServerSetBreachRoom(senderClientId, roomIndex)) return;
+            ServerBroadcastBreachPicks();
         }
 
         /// <summary>
@@ -1152,6 +1129,7 @@ namespace HunterVsHider.Managers
             roomToPlayersMap.Clear();
             playerToSlotMap.Clear();
             policeSelectedBreachRooms.Clear();
+            ServerAssignDefaultBreachRooms();
 
             Vector3 lobbyPos = zoneLobby != null ? zoneLobby.position : new Vector3(1000f, 0f, 0f);
             Vector3 policePrepPos = zonePolicePrep != null ? zonePolicePrep.position : new Vector3(2000f, 0f, 0f);
@@ -1385,7 +1363,7 @@ namespace HunterVsHider.Managers
 
             if (playerState.Role == PlayerRole.Police)
             {
-                int localBreachIndex = (PoliceBreachUI.Instance != null) ? PoliceBreachUI.Instance.SelectedRoomIndex : 0;
+                int localBreachIndex = LocalBreachRoom;
                 targetSpawn = GridManager.GetBreachSpawnPosition(localBreachIndex, 0, mapSize);
                 targetRot = Quaternion.identity;
             }

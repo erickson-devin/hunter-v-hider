@@ -224,55 +224,28 @@ namespace HunterVsHider.Player
 
         private void BuildUI()
         {
-            var canvasGo = new GameObject("Canvas_Spectator", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-            canvasGo.transform.SetParent(transform, false);
-            var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 350; // Below PrepTimerUI (400) and MatchResultsUI (500).
-            var scaler = canvasGo.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
-            root = canvasGo;
+            // Sort order 350: below PrepTimerUI (400) and MatchResultsUI (500).
+            Canvas canvas = HunterVsHider.UI.UIKit.CreateCanvas("Canvas_Spectator", transform, 350, false);
+            root = canvas.gameObject;
 
-            var panelGo = new GameObject("Panel", typeof(RectTransform), typeof(Image));
-            panelGo.transform.SetParent(canvasGo.transform, false);
-            var panel = panelGo.GetComponent<Image>();
-            panel.color = new Color(0.06f, 0.07f, 0.09f, 0.85f);
-            panel.raycastTarget = false;
-            var panelRect = panel.rectTransform;
-            panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 0f);
-            panelRect.pivot = new Vector2(0.5f, 0f);
-            panelRect.anchoredPosition = new Vector2(0f, 24f);
-            panelRect.sizeDelta = new Vector2(600f, 136f);
+            Image panel = HunterVsHider.UI.UIKit.CreatePanel("Panel", canvas.transform, new Color(0.06f, 0.07f, 0.09f, 0.85f), false);
+            HunterVsHider.UI.UIKit.Place(panel, new Vector2(0.5f, 0f), new Vector2(0f, 24f), new Vector2(600f, 136f));
 
-            var eliminatedText = CreateText("Eliminated", panelGo.transform, 36f, FontStyles.Bold, new Vector2(0f, 38f), new Vector2(580f, 44f));
+            var eliminatedText = CreateLine("Eliminated", panel.transform, "ELIMINATED", 36f, FontStyles.Bold, 38f, 44f);
             eliminatedText.color = EliminatedColor;
-            eliminatedText.text = "ELIMINATED";
 
-            statusText = CreateText("Status", panelGo.transform, 24f, FontStyles.Normal, new Vector2(0f, -4f), new Vector2(580f, 32f));
-            statusText.text = "NO TEAMMATES LEFT TO SPECTATE";
+            statusText = CreateLine("Status", panel.transform, "NO TEAMMATES LEFT TO SPECTATE", 24f, FontStyles.Normal, -4f, 32f);
 
-            hintText = CreateText("Hint", panelGo.transform, 16f, FontStyles.Normal, new Vector2(0f, -42f), new Vector2(580f, 24f));
+            hintText = CreateLine("Hint", panel.transform, "LMB NEXT   |   RMB PREVIOUS", 16f, FontStyles.Normal, -42f, 24f);
             hintText.color = HintColor;
-            hintText.text = "LMB NEXT   |   RMB PREVIOUS";
             hintText.gameObject.SetActive(false);
         }
 
-        private static TextMeshProUGUI CreateText(string name, Transform parent, float size, FontStyles style, Vector2 position, Vector2 dimensions)
+        private static TextMeshProUGUI CreateLine(string name, Transform parent, string text, float size, FontStyles style, float y, float height)
         {
-            var go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            var text = go.AddComponent<TextMeshProUGUI>();
-            if (TMP_Settings.defaultFontAsset != null) text.font = TMP_Settings.defaultFontAsset;
-            text.fontSize = size;
-            text.fontStyle = style;
-            text.alignment = TextAlignmentOptions.Center;
-            text.color = Color.white;
-            text.raycastTarget = false;
-            text.rectTransform.anchoredPosition = position;
-            text.rectTransform.sizeDelta = dimensions;
-            return text;
+            var line = HunterVsHider.UI.UIKit.CreateText(name, parent, text, size, TextAlignmentOptions.Center, style);
+            HunterVsHider.UI.UIKit.PlaceCentred(line, HunterVsHider.UI.UIKit.Centre, new Vector2(0f, y), new Vector2(580f, height));
+            return line;
         }
     }
 }

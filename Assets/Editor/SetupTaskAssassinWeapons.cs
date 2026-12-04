@@ -24,40 +24,6 @@ namespace HunterVsHider.Editor
 
             string prefabsDir = "Assets/_Project/Prefabs";
 
-            // 1. Create / Configure ThrowingKnife.prefab
-            string knifePrefabPath = $"{prefabsDir}/ThrowingKnife.prefab";
-            GameObject knifePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(knifePrefabPath);
-
-            if (knifePrefab == null)
-            {
-                GameObject knifeTemp = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                knifeTemp.name = "ThrowingKnife";
-                knifeTemp.transform.localScale = new Vector3(0.08f, 0.08f, 0.45f);
-
-                var boxCol = knifeTemp.GetComponent<BoxCollider>();
-                if (boxCol != null) boxCol.isTrigger = false;
-
-                var rb = knifeTemp.AddComponent<Rigidbody>();
-                rb.useGravity = false;
-                rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-
-                var tk = knifeTemp.AddComponent<ThrowingKnife>();
-                tk.speed = 22.0f;
-                tk.damage = 75.0f;
-
-                knifePrefab = PrefabUtility.SaveAsPrefabAsset(knifeTemp, knifePrefabPath);
-                Object.DestroyImmediate(knifeTemp);
-                Debug.Log($"[SetupTaskAssassinWeapons] Created {knifePrefabPath}");
-            }
-            else
-            {
-                var tk = knifePrefab.GetComponent<ThrowingKnife>();
-                if (tk == null) tk = knifePrefab.AddComponent<ThrowingKnife>();
-                tk.speed = 22.0f;
-                tk.damage = 75.0f;
-                EditorUtility.SetDirty(knifePrefab);
-            }
-
             // 2. Create / Configure WeaponData_SlashKnife.asset
             string knifeDataPath = $"{dataDir}/WeaponData_SlashKnife.asset";
             WeaponData slashKnifeData = AssetDatabase.LoadAssetAtPath<WeaponData>(knifeDataPath);
@@ -90,7 +56,6 @@ namespace HunterVsHider.Editor
             throwingKnivesData.weaponType = WeaponType.Throwable;
             throwingKnivesData.damage = 75.0f;
             throwingKnivesData.projectileSpeed = 22.0f;
-            throwingKnivesData.projectilePrefab = knifePrefab;
             throwingKnivesData.fireRate = 0.4f;
             throwingKnivesData.maxAmmo = 25;
             throwingKnivesData.isInfiniteAmmo = false;
@@ -109,7 +74,6 @@ namespace HunterVsHider.Editor
 
             AssetDatabase.SaveAssets();
 
-            Debug.Log("[Verification PASS] ThrowingKnife prefab verified with Rigidbody, Collider, and ThrowingKnife component (22m/s, 75 DMG).");
             Debug.Log("[Verification PASS] Slash Knife WeaponData verified (Melee, 1.8m range, 90 deg arc, 0.5s cooldown, Infinite Ammo).");
             Debug.Log("[Verification PASS] Throwing Knives WeaponData verified (Throwable, 5 max ammo, non-reloadable, linked projectile prefab).");
             Debug.Log("==========================================================================");

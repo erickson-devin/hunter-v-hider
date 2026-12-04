@@ -38,17 +38,17 @@ namespace HunterVsHider.Editor
 
             bool anyModified = false;
 
-            // 1. Ensure TargetVisibility and FogOfWarManager on Player.prefab
+            // 1. Ensure PlayerVisibilityMarker and FogOfWarManager on Player.prefab
             string playerPrefabPath = "Assets/_Project/Prefabs/Player.prefab";
             GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(playerPrefabPath);
             if (playerPrefab != null)
             {
                 bool prefabChanged = false;
-                if (playerPrefab.GetComponent<TargetVisibility>() == null)
+                if (playerPrefab.GetComponent<PlayerVisibilityMarker>() == null)
                 {
-                    playerPrefab.AddComponent<TargetVisibility>();
+                    playerPrefab.AddComponent<PlayerVisibilityMarker>();
                     prefabChanged = true;
-                    Debug.Log("[SetupTaskMiniMapUI] Added TargetVisibility component to Player.prefab.");
+                    Debug.Log("[SetupTaskMiniMapUI] Added PlayerVisibilityMarker component to Player.prefab.");
                 }
                 if (playerPrefab.GetComponent<FogOfWarManager>() == null)
                 {

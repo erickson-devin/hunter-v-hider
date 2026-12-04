@@ -31,7 +31,7 @@ namespace HunterVsHider.UI
         /// <summary>
         /// A Screen Space - Overlay canvas scaled from 1920x1080. Pass interactive = true when it has buttons
         /// or fields (adds a GraphicRaycaster and makes sure an EventSystem exists).
-        /// Sort orders in use: MiniMap 50, lobby 60, PoliceLoadout 100, HUD 150, kill feed 160, chat 320,
+        /// Sort orders in use: MiniMap 50, lobby 60, PoliceLoadout 100, Prep 110, HUD 150, kill feed 160, chat 320,
         /// pings 300, Spectator 350, PrepTimer 400, MatchResults 500, main menu 600, pause 700,
         /// settings 800, session messages 900.
         /// </summary>
