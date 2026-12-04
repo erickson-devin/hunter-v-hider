@@ -401,6 +401,10 @@ namespace HunterVsHider.Player
             var ownHealth = GetComponent<HealthComponent>();
             if (ownHealth != null && !ownHealth.IsAlive.Value) return;
 
+            // Someone who joined mid-round is parked without a role until the next one.
+            var ownState = GetComponent<PlayerNetworkState>();
+            if (ownState != null && ownState.Role == PlayerRole.Unassigned) return;
+
             if (weaponSlots == null || slotIndex < 0 || slotIndex >= weaponSlots.Length || slotIndex >= SlotCount) return;
             Weapon weapon = weaponSlots[slotIndex];
             if (weapon == null || weapon.weaponData == null) return;
@@ -518,7 +522,7 @@ namespace HunterVsHider.Player
                 var target = col.GetComponentInParent<HealthComponent>();
                 if (target != null)
                 {
-                    target.ApplyDamageServerSide(damage);
+                    target.ApplyDamageServerSide(damage, OwnerClientId);
                     Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} hit client {target.OwnerClientId} for {damage}.");
                     return true;
                 }
@@ -560,7 +564,7 @@ namespace HunterVsHider.Player
             for (int i = 0; i < meleeVictims.Count; i++)
             {
                 victimPositions[i] = meleeVictims[i].transform.position;
-                meleeVictims[i].ApplyDamageServerSide(data.baseDamage);
+                meleeVictims[i].ApplyDamageServerSide(data.baseDamage, OwnerClientId);
                 Debug.Log($"[PlayerWeaponManager] Client {OwnerClientId} slashed client {meleeVictims[i].OwnerClientId} for {data.baseDamage}.");
             }
             meleeVictims.Clear();
@@ -585,6 +589,9 @@ namespace HunterVsHider.Player
             var netObj = GetComponent<Unity.Netcode.NetworkObject>();
             if (netObj != null && netObj.IsSpawned && !netObj.IsOwner) return;
 
+            // A menu is open or the player is typing.
+            if (HunterVsHider.UI.GameInput.Blocked) return;
+
             // 3-Weapon Slot Swapping
             if (Input.GetKeyDown(KeyCode.Alpha1))
             {
@@ -602,7 +609,7 @@ namespace HunterVsHider.Player
             if (activeWeapon == null) return;
 
             // Firing & Reloading Input
-            if (Input.GetButton("Fire1") || Input.GetMouseButton(0))
+            if ((Input.GetButton("Fire1") || Input.GetMouseButton(0)) && !HunterVsHider.UI.UIKit.IsPointerOverUI())
             {
                 activeWeapon.Shoot();
             }

@@ -100,7 +100,8 @@ namespace HunterVsHider.Player
             }
 
             int step = 0;
-            if (Input.GetMouseButtonDown(0)) step = 1;
+            if (HunterVsHider.UI.GameInput.Blocked || HunterVsHider.UI.UIKit.IsPointerOverUI()) { }
+            else if (Input.GetMouseButtonDown(0)) step = 1;
             else if (Input.GetMouseButtonDown(1)) step = -1;
 
             if (step != 0)
@@ -196,7 +197,7 @@ namespace HunterVsHider.Player
             EnsureCameraOn(newTarget != null ? newTarget.transform : local.transform);
 
             statusText.text = newTarget != null
-                ? $"SPECTATING PLAYER {newTarget.OwnerClientId}"
+                ? $"SPECTATING {newTarget.DisplayName.ToUpperInvariant()}"
                 : "NO TEAMMATES LEFT TO SPECTATE";
         }
 

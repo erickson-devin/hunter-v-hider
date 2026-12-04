@@ -292,7 +292,10 @@ namespace HunterVsHider.UI
             var matchMgr = MatchManager.Instance ?? MatchManager.Singleton;
             bool isCombatPhase = matchMgr != null && matchMgr.CurrentState == MatchState.CombatPhase;
 
-            SetMiniMapVisibility(isCombatPhase);
+            // A late joiner sitting the round out in the lobby room has no business seeing the arena.
+            bool parked = matchMgr != null && matchMgr.IsLocalPlayerParked;
+
+            SetMiniMapVisibility(isCombatPhase && !parked);
         }
 
         public void SetMiniMapVisibility(bool visible)

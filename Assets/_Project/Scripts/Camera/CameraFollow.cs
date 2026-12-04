@@ -187,7 +187,7 @@ namespace HunterVsHider.Cameras
                 }
 
                 // Handle smooth mouse scroll wheel zoom
-                float scroll = Input.GetAxis("Mouse ScrollWheel");
+                float scroll = HunterVsHider.UI.GameInput.Blocked ? 0f : Input.GetAxis("Mouse ScrollWheel");
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
                     float minH = activeMapSize * 0.3f;
@@ -210,7 +210,7 @@ namespace HunterVsHider.Cameras
             // - During CombatPhase: look-ahead offset is gated behind holding Right Mouse Button (ADS).
             // - During Lobby and PrepPhase: look-ahead offset is always active based on cursor position.
             bool isCombatPhase = matchMgr != null && matchMgr.CurrentState == MatchState.CombatPhase;
-            bool shouldApplyLookAhead = !isCombatPhase || Input.GetMouseButton(1);
+            bool shouldApplyLookAhead = !HunterVsHider.UI.GameInput.Blocked && (!isCombatPhase || Input.GetMouseButton(1));
 
             if (shouldApplyLookAhead && cam != null)
             {

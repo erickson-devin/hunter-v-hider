@@ -183,6 +183,12 @@ namespace HunterVsHider.Player
             int mapSize = (MatchManager.Instance != null) ? MatchManager.Instance.SelectedMapSize : 50;
 
             // A prop under the cursor takes the click (PropDragController), and so does any UI.
+            if (HunterVsHider.UI.GameInput.Blocked)
+            {
+                isCurrentlyDragging = false;
+                return;
+            }
+
             bool pointerTaken = PropDragController.WantsPointer ||
                                 (UnityEngine.EventSystems.EventSystem.current != null &&
                                  UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject());

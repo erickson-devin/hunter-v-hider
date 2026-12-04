@@ -173,6 +173,21 @@ namespace HunterVsHider.Managers
                 return false;
             }
 
+            // Everyone but the host readies up; the host starting the match is their ready.
+            int notReady = 0;
+            var players = FindObjectsByType<PlayerNetworkState>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (players[i] == null || !players[i].IsSpawned) continue;
+                if (players[i].OwnerClientId == NetworkManager.ServerClientId) continue;
+                if (!players[i].IsReady) notReady++;
+            }
+            if (notReady > 0)
+            {
+                reason = notReady == 1 ? "Waiting for 1 player to ready up." : $"Waiting for {notReady} players to ready up.";
+                return false;
+            }
+
             reason = null;
             return true;
         }
@@ -240,6 +255,13 @@ namespace HunterVsHider.Managers
 
             mapGenerationSeed.Value = newSeed;
             Debug.Log($"[MatchManager] Server generated new map seed: {newSeed}");
+        }
+
+        /// <summary>Host-only, lobby-only: use a specific map seed (1..999999) instead of a random one.</summary>
+        public void ServerSetMapSeed(int seed)
+        {
+            if (!IsServer || currentMatchState.Value != MatchState.WaitingForPlayers) return;
+            mapGenerationSeed.Value = Mathf.Clamp(seed, 1, 999999);
         }
 
         /// <summary>
@@ -346,9 +368,32 @@ namespace HunterVsHider.Managers
                 NetworkManager.OnClientDisconnectCallback += HandleClientDisconnectedServer;
             }
 
+            if (IsServer)
+            {
+                NetworkManager.OnClientConnectedCallback += HandleClientConnectedServer;
+
+                // This object lives in the scene, so NGO despawns it without destroying it and its
+                // values outlive the session. A new session always starts in an empty lobby, even when
+                // the last one was left mid-round (or this peer was only a client in it).
+                currentMatchState.Value = MatchState.WaitingForPlayers;
+                matchWinner.Value = MatchWinner.None;
+                matchEndReason.Value = MatchEndReason.None;
+                prepPhaseEndServerTime.Value = 0d;
+                mapGenerationSeed.Value = 0;
+                requestedAssassinCount.Value = 1;
+                roundStartPoliceCount = 0;
+                roomToPlayersMap.Clear();
+                playerToSlotMap.Clear();
+                policeSelectedBreachRooms.Clear();
+                assassinCustomSpawns.Clear();
+                assassinsReadyEarly.Clear();
+            }
+
             TrapsNetworkSpawn();
             PropsNetworkSpawn();
             NoiseNetworkSpawn();
+            ChatNetworkSpawn();
+            ScoreNetworkSpawn();
 
             // Process initial state immediately (crucial for late-joining clients)
             HandleMatchStateChanged(MatchState.WaitingForPlayers, currentMatchState.Value);
@@ -367,6 +412,9 @@ namespace HunterVsHider.Managers
             TrapsNetworkDespawn();
             PropsNetworkDespawn();
             NoiseNetworkDespawn();
+            ChatNetworkDespawn();
+            ScoreNetworkDespawn();
+            if (NetworkManager != null) NetworkManager.OnClientConnectedCallback -= HandleClientConnectedServer;
             currentMatchState.OnValueChanged -= HandleMatchStateChanged;
             mapGenerationSeed.OnValueChanged -= HandleMapSeedChanged;
 
@@ -375,6 +423,53 @@ namespace HunterVsHider.Managers
             {
                 NetworkManager.OnClientDisconnectCallback -= HandleClientDisconnectedServer;
             }
+        }
+
+        // ───────────────────────────── Late joiners ─────────────────────────────
+
+        /// <summary>
+        /// Where a player who joined mid-round waits: the lobby room, which is empty during a round and
+        /// has a floor to stand on. They keep the Unassigned role, are counted by neither team, and join
+        /// the next round with everyone else.
+        /// </summary>
+        public static Vector3 GetParkingPosition(ulong clientId)
+        {
+            PlayerSpawnManager spawns = PlayerSpawnManager.Instance;
+            if (spawns != null) return spawns.GetLobbySpawnPosition(clientId);
+            return new Vector3(1000f + (clientId % 4) * 2.5f, 1f, 0f);
+        }
+
+        /// <summary>True for the local player while they sit out a round they joined too late for.</summary>
+        public bool IsLocalPlayerParked
+        {
+            get
+            {
+                if (!IsSpawned) return false;
+                MatchState state = currentMatchState.Value;
+                if (state != MatchState.PrepPhase && state != MatchState.CombatPhase) return false;
+                PlayerNetworkState local = PlayerNetworkState.Local;
+                return local != null && local.Role == PlayerRole.Unassigned;
+            }
+        }
+
+        private void HandleClientConnectedServer(ulong clientId)
+        {
+            if (!IsServer) return;
+            MatchState state = currentMatchState.Value;
+            if (state == MatchState.WaitingForPlayers) return;   // PlayerSpawnManager places lobby arrivals
+            StartCoroutine(ParkLateJoiner(clientId));
+        }
+
+        private System.Collections.IEnumerator ParkLateJoiner(ulong clientId)
+        {
+            yield return null; // the player object exists a frame after the connection
+
+            if (!IsServer || currentMatchState.Value == MatchState.WaitingForPlayers) yield break;
+            PlayerNetworkState joiner = GetPlayerState(clientId);
+            if (joiner == null || joiner.Role != PlayerRole.Unassigned) yield break;
+
+            joiner.ServerTeleport(GetParkingPosition(clientId), Quaternion.identity);
+            Debug.Log($"[MatchManager] ClientId {clientId} joined mid-round and is parked until the next one.");
         }
 
         // ───────────────────────────── Win conditions ─────────────────────────────
@@ -509,6 +604,7 @@ namespace HunterVsHider.Managers
                     if (playerState == null) continue;
 
                     playerState.ServerAssignRole(PlayerRole.Unassigned);
+                    playerState.ServerSetReady(false);
 
                     float offsetX = (index % 4) * 2.5f - 3.75f;
                     float offsetZ = (index / 4) * 2.5f - 2f;
@@ -729,6 +825,14 @@ namespace HunterVsHider.Managers
         partial void PropsServerTick();
         partial void PropsServerStateEntered(MatchState state);
 
+        partial void ChatNetworkSpawn();
+        partial void ChatNetworkDespawn();
+        partial void ChatServerStateEntered(MatchState state);
+
+        partial void ScoreNetworkSpawn();
+        partial void ScoreNetworkDespawn();
+        partial void ScoreServerStateEntered(MatchState state);
+
         partial void NoiseAwake();
         partial void NoiseNetworkSpawn();
         partial void NoiseNetworkDespawn();
@@ -757,6 +861,10 @@ namespace HunterVsHider.Managers
         public void SelectBreachRoomServerRpc(int roomIndex, RpcParams rpcParams = default)
         {
             ulong senderClientId = rpcParams.Receive.SenderClientId;
+            if (currentMatchState.Value != MatchState.PrepPhase) return;
+            PlayerNetworkState sender = GetPlayerState(senderClientId);
+            if (sender == null || sender.Role != PlayerRole.Police) return;
+
             int mapSize = selectedMapSize.Value > 0 ? selectedMapSize.Value : 50;
             var breachPositions = GridManager.GetBreachSpawnPositions(mapSize);
             var breachNames = GridManager.GetBreachRoomNames(mapSize);
@@ -919,6 +1027,21 @@ namespace HunterVsHider.Managers
             TrapsServerStateEntered(state);
             PropsServerStateEntered(state);
             NoiseServerStateEntered(state);
+            ChatServerStateEntered(state);
+            ScoreServerStateEntered(state);
+
+            if (state == MatchState.WaitingForPlayers)
+            {
+                // Every way back to the lobby asks for ready again, not just ReturnToLobby.
+                foreach (var client in NetworkManager.ConnectedClientsList)
+                {
+                    if (client.PlayerObject != null &&
+                        client.PlayerObject.TryGetComponent(out PlayerNetworkState lobbyPlayer))
+                    {
+                        lobbyPlayer.ServerSetReady(false);
+                    }
+                }
+            }
 
             switch (state)
             {
@@ -1191,7 +1314,8 @@ namespace HunterVsHider.Managers
             }
             else
             {
-                targetSpawn = zoneLobby != null ? zoneLobby.position + Vector3.up : new Vector3(1000f, 1f, 0f);
+                // No role in a running round: joined too late, parked until the next one.
+                targetSpawn = GetParkingPosition(playerState.OwnerClientId);
                 targetRot = Quaternion.identity;
             }
 
@@ -1276,7 +1400,8 @@ namespace HunterVsHider.Managers
             }
             else
             {
-                targetSpawn = new Vector3(0f, 1f, 0f);
+                // No role in a running round: joined too late, parked until the next one.
+                targetSpawn = GetParkingPosition(playerState.OwnerClientId);
                 targetRot = Quaternion.identity;
             }
 

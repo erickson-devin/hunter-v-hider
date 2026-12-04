@@ -89,7 +89,7 @@ namespace HunterVsHider.Player
             if (!IsOwner) return;
 
             // Strict lifecycle separation: Read input in Update
-            if (canMove && !IsRooted)
+            if (canMove && !IsRooted && !HunterVsHider.UI.GameInput.Blocked)
             {
                 movementInput.x = Input.GetAxisRaw("Horizontal");
                 movementInput.z = Input.GetAxisRaw("Vertical");
@@ -114,7 +114,7 @@ namespace HunterVsHider.Player
                 playerNetworkState.SetSprinting(isSprinting);
             }
 
-            HandleAimingInput();
+            if (!HunterVsHider.UI.GameInput.Blocked) HandleAimingInput();
         }
 
         private void HandleAimingInput()

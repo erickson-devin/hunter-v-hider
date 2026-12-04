@@ -47,6 +47,7 @@ namespace HunterVsHider.Player
         private void Update()
         {
             if (!IsActive(out MatchManager mm, out ulong localClientId)) return;
+            if (HunterVsHider.UI.GameInput.Blocked) return;
 
             bool placeAlarm = Input.GetKeyDown(KeyCode.Q);
             bool placeSnare = Input.GetKeyDown(KeyCode.E);
