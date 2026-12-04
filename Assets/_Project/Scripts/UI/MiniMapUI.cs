@@ -510,12 +510,20 @@ namespace HunterVsHider.UI
             // 2. Local Player Tracking & Orientation (White Directional Arrow)
             if (playerIconLocal != null)
             {
-                Vector2 localNormPos = WorldToNormalizedMapCoordinates(localPlayer.transform.position, arenaCenter, activeMapSize);
+                // A dead player watching a teammate sees the arrow on that teammate, not on their own body.
+                Transform viewed = localPlayer.transform;
+                var spectator = SpectatorController.Instance;
+                if (spectator != null && spectator.IsSpectating && spectator.CurrentTarget != null)
+                {
+                    viewed = spectator.CurrentTarget.transform;
+                }
+
+                Vector2 localNormPos = WorldToNormalizedMapCoordinates(viewed.position, arenaCenter, activeMapSize);
                 Vector2 localAnchoredPos = NormalizedToAnchoredPosition(localNormPos);
                 playerIconLocal.anchoredPosition = localAnchoredPos;
 
                 // Rotate arrow precisely with character facing direction (strictly UP at EulerY 0)
-                playerIconLocal.localRotation = Quaternion.Euler(0f, 0f, -localPlayer.transform.eulerAngles.y);
+                playerIconLocal.localRotation = Quaternion.Euler(0f, 0f, -viewed.eulerAngles.y);
             }
 
             // 3. Remote Enemy Tracking with Strict Line-of-Sight Filtering (Teammates strictly isolated)

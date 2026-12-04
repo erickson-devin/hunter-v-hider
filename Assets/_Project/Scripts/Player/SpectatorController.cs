@@ -243,7 +243,7 @@ namespace HunterVsHider.Player
             var panelRect = panel.rectTransform;
             panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 0f);
             panelRect.pivot = new Vector2(0.5f, 0f);
-            panelRect.anchoredPosition = new Vector2(0f, 160f);
+            panelRect.anchoredPosition = new Vector2(0f, 24f);
             panelRect.sizeDelta = new Vector2(600f, 136f);
 
             var eliminatedText = CreateText("Eliminated", panelGo.transform, 36f, FontStyles.Bold, new Vector2(0f, 38f), new Vector2(580f, 44f));

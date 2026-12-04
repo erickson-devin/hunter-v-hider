@@ -25,7 +25,7 @@ namespace HunterVsHider.Managers
 
         [Header("Connection Protocol")]
         [Tooltip("Protocol type for Relay (dtls is recommended for secure UDP).")]
-        [SerializeField] private string connectionType = "dtls";
+        [SerializeField] private string connectionType = "udp";
 
         [Header("Runtime Status (Read-Only)")]
         [SerializeField] private bool isAuthenticated = false;
@@ -55,20 +55,77 @@ namespace HunterVsHider.Managers
 
         private async void Start()
         {
+            Awake_ReadTransportSwitch();
             await InitializeRelayServicesAsync();
         }
 
         /// <summary>
         /// Initializes Unity Services and signs in anonymously.
         /// </summary>
-        public async Task<bool> InitializeRelayServicesAsync()
+        public Task<bool> InitializeRelayServicesAsync()
+        {
+            // One sign-in at a time: Start() begins one, and a Host or Join pressed while it is still
+            // running must wait for it, not start a second (Authentication throws "already signing in").
+            if (initializeTask == null || initializeTask.IsCompleted)
+            {
+                initializeTask = InitializeRelayServicesCoreAsync();
+            }
+            return initializeTask;
+        }
+
+        private Task<bool> initializeTask;
+
+        private void Awake_ReadTransportSwitch()
+        {
+            // "-hvh-relay-transport udp|dtls" overrides the serialized connection type for this run.
+            // Host and clients must use the same one. Some networks drop Relay's DTLS handshake.
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+            {
+                if (!string.Equals(args[i], "-hvh-relay-transport", StringComparison.OrdinalIgnoreCase)) continue;
+                string value = args[i + 1].ToLowerInvariant();
+                if (value == "udp" || value == "dtls") connectionType = value;
+            }
+        }
+
+        /// <summary>
+        /// "-hvh-profile name" gives this run its own anonymous identity, so two copies of the game on one
+        /// PC (a build next to the Editor) are two different players to Relay.
+        /// </summary>
+        private static string GetProfileFromCommandLine()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+            {
+                if (!string.Equals(args[i], "-hvh-profile", StringComparison.OrdinalIgnoreCase)) continue;
+                var sb = new System.Text.StringBuilder();
+                foreach (char c in args[i + 1])
+                {
+                    if (sb.Length < 30 && (char.IsLetterOrDigit(c) || c == '-' || c == '_')) sb.Append(c);
+                }
+                return sb.ToString();
+            }
+            return string.Empty;
+        }
+
+        private async Task<bool> InitializeRelayServicesCoreAsync()
         {
             try
             {
                 if (UnityServices.State != ServicesInitializationState.Initialized)
                 {
                     OnStatusMessageChanged?.Invoke("Initializing Unity Services...");
-                    await UnityServices.InitializeAsync();
+                    string profile = GetProfileFromCommandLine();
+                    if (!string.IsNullOrEmpty(profile))
+                    {
+                        var options = new InitializationOptions();
+                        options.SetProfile(profile);
+                        await UnityServices.InitializeAsync(options);
+                    }
+                    else
+                    {
+                        await UnityServices.InitializeAsync();
+                    }
                 }
 
                 if (!AuthenticationService.Instance.IsSignedIn)
@@ -216,6 +273,7 @@ namespace HunterVsHider.Managers
                 Debug.Log($"[RelayManager] Requesting JoinAllocation with code: {joinCode}");
 
                 // 1. Request Join Allocation using Join Code
+                Debug.Log($"[RelayManager] Relay connection type: {connectionType}");
                 JoinAllocation joinAllocation = await RelayService.Instance.JoinAllocationAsync(joinCode);
                 Debug.Log($"[RelayManager] JoinAllocation succeeded! AllocationId: {joinAllocation.AllocationId}");
 

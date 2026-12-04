@@ -76,7 +76,7 @@ namespace HunterVsHider.EditorScripts
                     fowPost = mainCam.gameObject.AddComponent<FoW_PostProcessFeature>();
                 }
 
-                Shader fowShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Materials/FoW_ScreenSpace.shader");
+                Shader fowShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Resources/Shaders/FoW_ScreenSpace.shader");
                 if (fowShader == null) fowShader = Shader.Find("HunterVsHider/FoW_ScreenSpace");
 
                 fowPost.fowShader = fowShader;
