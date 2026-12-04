@@ -96,7 +96,7 @@ namespace HunterVsHider.Player
             }
 
             Camera cam = Camera.main;
-            if (cam == null)
+            if (cam == null || HunterVsHider.UI.GameInput.Blocked)
             {
                 CancelDrag();
                 WantsPointer = false;

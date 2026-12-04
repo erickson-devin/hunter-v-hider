@@ -1,278 +1,302 @@
 using System.Collections.Generic;
-using Unity.Netcode;
+using System.Globalization;
+using System.Text;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using HunterVsHider.Player;
+using HunterVsHider.UI;
+using HunterVsHider.Weapons;
 
 namespace HunterVsHider.Managers
 {
+    /// <summary>
+    /// Read-only kit panel, toggled with Tab during PrepPhase and CombatPhase by either role. It lists the
+    /// local player's weapons with numbers read from the live WeaponData, and the players on their own side.
+    /// There is nothing to choose and nothing is sent to the server. It does not block gameplay input.
+    /// The name is historical: the scene object and its setup script still call it PoliceLoadoutUI.
+    /// </summary>
     public class PoliceLoadoutUI : MonoBehaviour
     {
         public static PoliceLoadoutUI Instance { get; private set; }
 
-        [Header("UI Root Container")]
-        [Tooltip("Root canvas or container panel to toggle with the Tab key.")]
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            Instance = null;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Bootstrap()
+        {
+            if (Instance != null || Object.FindAnyObjectByType<PoliceLoadoutUI>() != null) return;
+            new GameObject("_KitPanelUI").AddComponent<PoliceLoadoutUI>();
+        }
+
+        [Tooltip("Legacy container from the old loadout screen. Kept hidden; the panel is built at runtime.")]
         public GameObject loadoutContainer;
 
-        [Header("Weapon Selection Buttons")]
-        public Button buttonGodTierArsenal;
+        private const int SortingOrder = 100;
+        private const int SlotCount = 3;
+        private const int MaxSquadRows = 10;
+        private const float RefreshInterval = 0.25f;
 
-        [Header("Squad Sync Panel")]
-        [Tooltip("Parent container holding the squad member text elements.")]
-        public Transform squadSyncListContainer;
-        [Tooltip("Text component to display real-time squad loadouts.")]
-        public Text squadSyncSummaryText;
+        private static readonly Vector2 TopLeft = new Vector2(0f, 1f);
 
-        [Header("Status & Notification")]
-        public Text statusHeaderLabel;
+        private bool isOpen;
+        private MatchState openedInState;
+        private float nextRefreshTime;
 
-        [Header("Visual Feedback Colors")]
-        public Color normalButtonColor = new Color(0.18f, 0.22f, 0.3f, 1f);
-        public Color selectedButtonColor = new Color(0.2f, 0.6f, 1.0f, 1f);
+        private GameObject root;
+        private TextMeshProUGUI titleText;
+        private readonly GameObject[] weaponRows = new GameObject[SlotCount];
+        private readonly TextMeshProUGUI[] weaponNames = new TextMeshProUGUI[SlotCount];
+        private readonly TextMeshProUGUI[] weaponStats = new TextMeshProUGUI[SlotCount];
+        private readonly TextMeshProUGUI[] squadNames = new TextMeshProUGUI[MaxSquadRows];
+        private readonly TextMeshProUGUI[] squadStatuses = new TextMeshProUGUI[MaxSquadRows];
 
-        private bool isOpen = false;
+        private readonly List<PlayerNetworkState> squad = new List<PlayerNetworkState>();
+        private readonly StringBuilder builder = new StringBuilder(256);
+        private string dimColorTag;
 
         private void Awake()
         {
-            if (Instance == null)
+            if (Instance != null && Instance != this)
             {
-                Instance = this;
-            }
-            else
-            {
-                Destroy(gameObject);
+                enabled = false;
+                Destroy(this);
                 return;
             }
+            Instance = this;
 
-            if (loadoutContainer == null)
-            {
-                loadoutContainer = gameObject;
-            }
+            // The scene object carries a Canvas (and possibly children) from the old screen; none of it is used.
+            var legacyCanvas = GetComponent<Canvas>();
+            if (legacyCanvas != null) legacyCanvas.enabled = false;
+            if (loadoutContainer != null && loadoutContainer != gameObject) loadoutContainer.SetActive(false);
+        }
 
-            // Ensure disabled by default on start
-            SetUIActive(false);
-
-            if (buttonGodTierArsenal != null)
-                buttonGodTierArsenal.onClick.AddListener(() => OnSelectGodTierArsenalClicked());
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            if (root != null) Destroy(root);
         }
 
         private void Update()
         {
-            PlayerNetworkState localPlayer = GetLocalPlayerState();
+            var mm = MatchManager.Instance;
+            MatchState state = (mm != null && mm.IsSpawned) ? mm.CurrentState : MatchState.WaitingForPlayers;
+            bool inRound = state == MatchState.PrepPhase || state == MatchState.CombatPhase;
 
-            // Only Police players can open the Police Loadout UI
-            if (localPlayer == null || localPlayer.Role != PlayerRole.Police)
+            PlayerNetworkState local = inRound ? PlayerNetworkState.Local : null;
+            bool hasRole = local != null && local.IsSpawned && local.Role != PlayerRole.Unassigned;
+
+            if (!hasRole || (isOpen && state != openedInState))
             {
                 if (isOpen) SetUIActive(false);
-                return;
+                if (!hasRole) return;
             }
 
-            bool isPrepPhase = MatchManager.Instance != null && MatchManager.Instance.CurrentState == MatchState.PrepPhase;
-
-            // Listen for 'Tab' key toggle during PrepPhase
-            if (Input.GetKeyDown(KeyCode.Tab))
+            if (Input.GetKeyDown(KeyCode.Tab) && !GameInput.Blocked)
             {
-                if (isPrepPhase)
-                {
-                    SetUIActive(!isOpen);
-                }
-                else
-                {
-                    Debug.Log("[PoliceLoadoutUI] Loadout can only be accessed during the Prep Phase.");
-                }
+                openedInState = state;
+                SetUIActive(!isOpen);
             }
 
-            // If match state leaves PrepPhase, close automatically
-            if (!isPrepPhase && isOpen)
+            if (isOpen && Time.unscaledTime >= nextRefreshTime)
             {
-                SetUIActive(false);
-            }
-
-            // While open, keep squad status updated in real-time
-            if (isOpen)
-            {
-                UpdateSquadSync();
+                Refresh(local);
             }
         }
 
         public void SetUIActive(bool active)
         {
             isOpen = active;
+            if (active && root == null) BuildUI();
+            if (root != null && root.activeSelf != active) root.SetActive(active);
+            if (active) nextRefreshTime = 0f;
+        }
 
-            if (loadoutContainer != null && loadoutContainer != gameObject)
+        /// <summary>Rebuilds the squad list now. The open panel also does this by itself a few times a second.</summary>
+        public void UpdateSquadSync()
+        {
+            if (!isOpen || root == null) return;
+            PlayerNetworkState local = PlayerNetworkState.Local;
+            if (local != null) RefreshSquad(local);
+        }
+
+        private void Refresh(PlayerNetworkState local)
+        {
+            nextRefreshTime = Time.unscaledTime + RefreshInterval;
+
+            bool assassin = local.Role == PlayerRole.Assassin;
+            titleText.text = assassin ? "ASSASSIN KIT" : "POLICE KIT";
+            titleText.color = assassin ? UIKit.AssassinColor : UIKit.PoliceColor;
+
+            RefreshWeapons(local);
+            RefreshSquad(local);
+        }
+
+        private void RefreshWeapons(PlayerNetworkState local)
+        {
+            var weapons = local.GetComponent<PlayerWeaponManager>();
+            Weapon[] slots = weapons != null ? weapons.weaponSlots : null;
+            bool police = local.Role == PlayerRole.Police;
+
+            for (int i = 0; i < SlotCount; i++)
             {
-                loadoutContainer.SetActive(active);
+                Weapon weapon = (slots != null && i < slots.Length) ? slots[i] : null;
+                WeaponData data = weapon != null ? weapon.weaponData : null;
+
+                bool present = data != null;
+                if (weaponRows[i].activeSelf != present) weaponRows[i].SetActive(present);
+                if (!present) continue;
+
+                string weaponName = string.IsNullOrEmpty(data.weaponName) ? weapon.name : data.weaponName;
+                weaponNames[i].text = $"{i + 1}  {weaponName.ToUpperInvariant()}";
+                weaponStats[i].text = BuildStats(data, police);
+            }
+        }
+
+        private string BuildStats(WeaponData data, bool showVision)
+        {
+            bool melee = data.weaponType == WeaponType.Melee;
+            builder.Clear();
+
+            AppendStat("Damage", Number(data.baseDamage));
+            if (data.pellets > 1) AppendStat("Pellets", data.pellets.ToString(CultureInfo.InvariantCulture));
+            if (data.fireRate > 0.0001f) AppendStat("Rate", Number(1f / data.fireRate) + " /s");
+            // The server measures a slash with meleeRange and everything else with maxRange.
+            AppendStat("Range", Number(melee ? data.meleeRange : data.maxRange) + " m");
+
+            builder.Append('\n');
+
+            if (melee)
+            {
+                AppendStat("Ammo", "melee");
+            }
+            else if (data.isInfiniteAmmo || data.maxAmmo <= 0)
+            {
+                AppendStat("Ammo", "unlimited");
+            }
+            else if (data.canReload)
+            {
+                AppendStat("Magazine", data.maxAmmo.ToString(CultureInfo.InvariantCulture));
+                AppendStat("Reload", data.reloadTime.ToString("0.0", CultureInfo.InvariantCulture) + " s");
             }
             else
             {
-                CanvasGroup cg = GetComponent<CanvasGroup>();
-                if (cg != null)
-                {
-                    cg.alpha = active ? 1f : 0f;
-                    cg.interactable = active;
-                    cg.blocksRaycasts = active;
-                }
-                else
-                {
-                    var canvas = GetComponent<Canvas>();
-                    if (canvas != null) canvas.enabled = active;
-                }
+                AppendStat("Carried", data.maxAmmo.ToString(CultureInfo.InvariantCulture) + ", no reload");
             }
 
-            if (isOpen)
+            if (showVision)
             {
-                UpdateSquadSync();
+                AppendStat("Vision", Number(data.viewAngle) + "° / " + Number(data.viewDistance) + " m");
             }
+
+            return builder.ToString();
         }
 
-        public void OnSelectGodTierArsenalClicked()
+        private void AppendStat(string label, string value)
         {
-            PlayerNetworkState localPlayer = GetLocalPlayerState();
-            if (localPlayer != null && localPlayer.IsOwner)
-            {
-                var pwm = localPlayer.GetComponent<PlayerWeaponManager>();
-                if (pwm != null)
-                {
-                    pwm.SetupRoleLoadout(PlayerRole.Police);
-                    pwm.ResetAllWeaponStates();
-                }
-                localPlayer.CmdSelectWeapon(0);
-                UpdateSquadSync();
-            }
+            int length = builder.Length;
+            if (length > 0 && builder[length - 1] != '\n') builder.Append("     ");
+            builder.Append(dimColorTag).Append(label).Append("</color> ").Append(value);
         }
 
-        /// <summary>
-        /// Reads all connected Police players across the network and updates the Squad Sync Panel.
-        /// </summary>
-        public void UpdateSquadSync()
+        private static string Number(float value)
         {
-            List<PlayerNetworkState> policeSquad = new List<PlayerNetworkState>();
-
-            if (NetworkManager.Singleton != null)
-            {
-                foreach (var clientPair in NetworkManager.Singleton.ConnectedClients)
-                {
-                    var pObj = clientPair.Value.PlayerObject;
-                    if (pObj != null)
-                    {
-                        var pState = pObj.GetComponent<PlayerNetworkState>();
-                        if (pState != null && pState.Role == PlayerRole.Police)
-                        {
-                            policeSquad.Add(pState);
-                        }
-                    }
-                }
-            }
-
-            if (squadSyncSummaryText != null)
-            {
-                System.Text.StringBuilder sb = new System.Text.StringBuilder();
-                for (int i = 0; i < policeSquad.Count; i++)
-                {
-                    var officer = policeSquad[i];
-                    string roleTag = officer.IsOwner ? " (You)" : "";
-                    string clientTag = officer.OwnerClientId == 0 ? "Host" : $"Client {officer.OwnerClientId}";
-
-                    sb.AppendLine($"• <b>Officer {i + 1} [{clientTag}]{roleTag}</b>");
-                    sb.AppendLine("   └ Arsenal: <color=#4DA6FF><b>God-Tier 3-Weapon Kit</b></color>");
-                    sb.AppendLine("      [1] Rifle (45°/24m) | [2] Shotgun (110°/10m) | [3] Pistol (75°/16m)");
-                    if (i < policeSquad.Count - 1) sb.AppendLine();
-                }
-
-                squadSyncSummaryText.text = sb.ToString();
-            }
+            return value.ToString("0.#", CultureInfo.InvariantCulture);
         }
 
-        private PlayerNetworkState GetLocalPlayerState()
+        private void RefreshSquad(PlayerNetworkState local)
         {
-            if (NetworkManager.Singleton == null || NetworkManager.Singleton.LocalClient == null) return null;
-            var localObj = NetworkManager.Singleton.LocalClient.PlayerObject;
-            if (localObj == null) return null;
-            return localObj.GetComponent<PlayerNetworkState>();
+            // FindObjectsByType, not NetworkManager.ConnectedClients: on a client that list holds only itself.
+            squad.Clear();
+            PlayerRole role = local.Role;
+            var players = FindObjectsByType<PlayerNetworkState>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < players.Length; i++)
+            {
+                PlayerNetworkState player = players[i];
+                if (player != null && player.IsSpawned && player.Role == role) squad.Add(player);
+            }
+            squad.Sort((a, b) => a.OwnerClientId.CompareTo(b.OwnerClientId));
+
+            for (int i = 0; i < MaxSquadRows; i++)
+            {
+                bool used = i < squad.Count;
+                if (squadNames[i].gameObject.activeSelf != used) squadNames[i].gameObject.SetActive(used);
+                if (squadStatuses[i].gameObject.activeSelf != used) squadStatuses[i].gameObject.SetActive(used);
+                if (!used) continue;
+
+                PlayerNetworkState player = squad[i];
+                bool isLocal = player == local;
+                squadNames[i].text = isLocal ? player.DisplayName + " (you)" : player.DisplayName;
+                squadNames[i].fontStyle = isLocal ? FontStyles.Bold : FontStyles.Normal;
+
+                var health = player.GetComponent<HealthComponent>();
+                bool alive = health == null || health.IsAlive.Value;
+                squadStatuses[i].text = alive ? "ALIVE" : "DOWN";
+                squadStatuses[i].color = alive ? UIKit.Good : UIKit.Danger;
+            }
+            squad.Clear();
         }
 
-        private void OnGUI()
+        private void BuildUI()
         {
-            // Interactive OnGUI fallback when Tab is pressed
-            if (!isOpen) return;
+            dimColorTag = "<color=#" + ColorUtility.ToHtmlStringRGB(UIKit.TextDim) + ">";
 
-            PlayerNetworkState localPlayer = GetLocalPlayerState();
-            if (localPlayer == null || localPlayer.Role != PlayerRole.Police) return;
+            // Its own root canvas: the scene object's Canvas stays disabled, and a canvas nested under it would not draw.
+            Canvas canvas = UIKit.CreateCanvas("Canvas_KitPanel", null, SortingOrder, false);
+            root = canvas.gameObject;
 
-            int panelW = 620;
-            int panelH = 370;
-            int x = (Screen.width - panelW) / 2;
-            int y = (Screen.height - panelH) / 2;
+            Image panel = UIKit.CreatePanel("Panel", root.transform, UIKit.PanelColor, false);
+            UIKit.PlaceCentred(panel, UIKit.Centre, Vector2.zero, new Vector2(1120f, 620f));
+            Transform parent = panel.transform;
 
-            GUI.backgroundColor = new Color(0.08f, 0.12f, 0.18f, 0.95f);
-            GUILayout.BeginArea(new Rect(x, y, panelW, panelH), GUI.skin.box);
+            titleText = UIKit.CreateText("Title", parent, string.Empty, 34f, TextAlignmentOptions.Center, FontStyles.Bold);
+            UIKit.Place(titleText, new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(1064f, 48f));
 
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("<size=18><b>POLICE ARMORY - PREP PHASE LOADOUT</b></size>");
-            if (GUILayout.Button("<b>[X] Close (TAB)</b>", GUILayout.Width(110), GUILayout.Height(26)))
+            TextMeshProUGUI weaponsHeader = UIKit.CreateText("WeaponsHeader", parent, "WEAPONS", 18f, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            weaponsHeader.color = UIKit.TextDim;
+            UIKit.Place(weaponsHeader, TopLeft, new Vector2(28f, -78f), new Vector2(700f, 24f));
+
+            for (int i = 0; i < SlotCount; i++)
             {
-                SetUIActive(false);
-            }
-            GUILayout.EndHorizontal();
+                Image row = UIKit.CreatePanel($"Weapon{i + 1}", parent, UIKit.PanelLight, false);
+                UIKit.Place(row, TopLeft, new Vector2(28f, -108f - i * 142f), new Vector2(700f, 132f));
+                weaponRows[i] = row.gameObject;
 
-            GUILayout.Label("<color=#AAAAAA>All officers are outfitted with the complete 3-Weapon Tactical Arsenal with Infinite Reserves.</color>");
-            GUILayout.Space(8);
+                weaponNames[i] = UIKit.CreateText("Name", row.transform, string.Empty, 24f, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+                weaponNames[i].textWrappingMode = TextWrappingModes.NoWrap;
+                UIKit.Place(weaponNames[i], TopLeft, new Vector2(16f, -10f), new Vector2(668f, 32f));
 
-            GUILayout.BeginHorizontal();
-
-            // LEFT PANEL: Selection Panel
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(300));
-            GUILayout.Label("<b>--- ACTIVE POLICE ARSENAL ---</b>");
-            GUILayout.Space(5);
-
-            GUI.backgroundColor = new Color(0.2f, 0.6f, 1.0f);
-            if (GUILayout.Button("<b>[★] GOD-TIER 3-WEAPON ARSENAL</b>\n<size=10>Full Loadout Enabled (Infinite Reserves)</size>", GUILayout.Height(42)))
-            {
-                OnSelectGodTierArsenalClicked();
-            }
-            GUI.backgroundColor = Color.white;
-
-            GUILayout.Space(5);
-            GUILayout.Label("<b>[Key 1] Tactical Rifle</b>\n<size=10><color=#4DA6FF>45° Narrow Beam | 24m Range | 30 Rds</color></size>");
-            GUILayout.Label("<b>[Key 2] Combat Shotgun</b>\n<size=10><color=#4DFF79>110° Floodlight | 10m CQC | 8 Pellets | 8 Rds</color></size>");
-            GUILayout.Label("<b>[Key 3] Pistol</b>\n<size=10><color=#FF4D4D>75° Tactical Cone | 16m Beam | 15 Rds</color></size>");
-
-            GUILayout.EndVertical();
-
-            GUILayout.Space(10);
-
-            // RIGHT PANEL: Squad Sync Panel
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(280));
-            GUILayout.Label("<b>--- SQUAD ARSENAL SYNC ---</b>");
-            GUILayout.Space(5);
-
-            if (NetworkManager.Singleton != null)
-            {
-                int officerNum = 1;
-                foreach (var clientPair in NetworkManager.Singleton.ConnectedClients)
-                {
-                    var pObj = clientPair.Value.PlayerObject;
-                    if (pObj == null) continue;
-                    var pState = pObj.GetComponent<PlayerNetworkState>();
-                    if (pState == null || pState.Role != PlayerRole.Police) continue;
-
-                    string youTag = pState.IsOwner ? " <color=yellow>(You)</color>" : "";
-                    string clientTag = pState.OwnerClientId == 0 ? "Host" : $"Client {pState.OwnerClientId}";
-
-                    GUILayout.Label($"<b>Officer {officerNum} [{clientTag}]{youTag}</b>\n   └ <color=#4DA6FF><b>God-Tier 3-Weapon Kit</b></color>\n   <size=10>Rifle + Shotgun + Pistol (Inf Reserves)</size>");
-                    officerNum++;
-                }
+                weaponStats[i] = UIKit.CreateText("Stats", row.transform, string.Empty, 18f, TextAlignmentOptions.TopLeft);
+                weaponStats[i].richText = true;
+                weaponStats[i].overflowMode = TextOverflowModes.Overflow;
+                UIKit.Place(weaponStats[i], TopLeft, new Vector2(16f, -48f), new Vector2(668f, 76f));
             }
 
-            GUILayout.EndVertical();
+            TextMeshProUGUI squadHeader = UIKit.CreateText("SquadHeader", parent, "SQUAD", 18f, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            squadHeader.color = UIKit.TextDim;
+            UIKit.Place(squadHeader, TopLeft, new Vector2(760f, -78f), new Vector2(332f, 24f));
 
-            GUILayout.EndHorizontal();
+            for (int i = 0; i < MaxSquadRows; i++)
+            {
+                float y = -108f - i * 34f;
 
-            GUILayout.Space(8);
-            GUILayout.Label("<color=#7799BB><size=11>Press [TAB] at any time during Prep Phase to toggle this Armory menu.</size></color>");
+                squadNames[i] = UIKit.CreateText($"SquadName{i + 1}", parent, string.Empty, 20f, TextAlignmentOptions.MidlineLeft);
+                squadNames[i].richText = false; // player-chosen text
+                squadNames[i].textWrappingMode = TextWrappingModes.NoWrap;
+                UIKit.Place(squadNames[i], TopLeft, new Vector2(760f, y), new Vector2(232f, 30f));
 
-            GUILayout.EndArea();
-            GUI.backgroundColor = Color.white;
+                squadStatuses[i] = UIKit.CreateText($"SquadStatus{i + 1}", parent, string.Empty, 18f, TextAlignmentOptions.MidlineRight, FontStyles.Bold);
+                squadStatuses[i].textWrappingMode = TextWrappingModes.NoWrap;
+                UIKit.Place(squadStatuses[i], TopLeft, new Vector2(996f, y), new Vector2(96f, 30f));
+            }
+
+            TextMeshProUGUI footer = UIKit.CreateText("Footer", parent, "Tab to close", 18f);
+            footer.color = UIKit.TextDim;
+            UIKit.Place(footer, new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(600f, 28f));
         }
     }
 }

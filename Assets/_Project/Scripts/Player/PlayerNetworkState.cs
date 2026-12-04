@@ -1,3 +1,4 @@
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -39,6 +40,102 @@ namespace HunterVsHider.Player
             NetworkVariableWritePermission.Owner
         );
 
+        [Header("Identity")]
+        [Tooltip("Display name. The owner asks for it (SubmitNameServerRpc); the server cleans it and writes it.")]
+        public NetworkVariable<FixedString32Bytes> playerName = new NetworkVariable<FixedString32Bytes>(
+            default,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        [Tooltip("Lobby ready-up. Set through SetReadyServerRpc; the server clears it when a round ends.")]
+        public NetworkVariable<bool> isReady = new NetworkVariable<bool>(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+        public bool IsReady => isReady.Value;
+
+        /// <summary>The name to show for this player everywhere: their chosen name, or "Player N".</summary>
+        public string DisplayName
+        {
+            get
+            {
+                string chosen = playerName.Value.ToString();
+                return string.IsNullOrEmpty(chosen) ? $"Player {OwnerClientId + 1}" : chosen;
+            }
+        }
+
+        /// <summary>Display name for a client id on any peer. "Player N" when that player is not around.</summary>
+        public static string GetDisplayName(ulong clientId)
+        {
+            PlayerNetworkState state = Find(clientId);
+            return state != null ? state.DisplayName : $"Player {clientId + 1}";
+        }
+
+        /// <summary>The spawned player object owned by a client, on any peer. Null when there is none.</summary>
+        public static PlayerNetworkState Find(ulong clientId)
+        {
+            var players = FindObjectsByType<PlayerNetworkState>(FindObjectsInactive.Exclude);
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (players[i] != null && players[i].IsSpawned && players[i].OwnerClientId == clientId) return players[i];
+            }
+            return null;
+        }
+
+        /// <summary>The local player's own object, or null when not in a session.</summary>
+        public static PlayerNetworkState Local
+        {
+            get
+            {
+                var nm = NetworkManager.Singleton;
+                if (nm == null || nm.LocalClient == null || nm.LocalClient.PlayerObject == null) return null;
+                return nm.LocalClient.PlayerObject.GetComponent<PlayerNetworkState>();
+            }
+        }
+
+        private float serverNextNameChangeTime;
+        private bool serverNameSet;
+
+        /// <summary>Owner asks for a display name. The server cleans it (PlayerProfile.Sanitize) and limits how often.</summary>
+        [Rpc(SendTo.Server)]
+        public void SubmitNameServerRpc(FixedString32Bytes requested, RpcParams rpcParams = default)
+        {
+            if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+            if (Time.time < serverNextNameChangeTime) return;
+            serverNextNameChangeTime = Time.time + 1f;
+
+            // Names are fixed once a round starts, so nobody can swap identities mid-match. The first
+            // name (sent on spawn) is always taken, which covers a player who joins mid-round.
+            var match = HunterVsHider.Managers.MatchManager.Instance;
+            bool inLobby = match == null || match.CurrentState == HunterVsHider.Managers.MatchState.WaitingForPlayers;
+            if (!inLobby && serverNameSet) return;
+            serverNameSet = true;
+
+            string clean = PlayerProfile.Sanitize(requested.ToString());
+            var value = new FixedString32Bytes();
+            value.CopyFromTruncated(clean);
+            playerName.Value = value;
+        }
+
+        /// <summary>Owner toggles ready in the lobby.</summary>
+        [Rpc(SendTo.Server)]
+        public void SetReadyServerRpc(bool ready, RpcParams rpcParams = default)
+        {
+            if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+            var match = HunterVsHider.Managers.MatchManager.Instance;
+            if (match != null && match.CurrentState != HunterVsHider.Managers.MatchState.WaitingForPlayers) return;
+            isReady.Value = ready;
+        }
+
+        /// <summary>Server-only. Used to clear ready-up when everyone returns to the lobby.</summary>
+        public void ServerSetReady(bool ready)
+        {
+            if (IsServer) isReady.Value = ready;
+        }
+
         public PlayerRole Role => currentRole.Value;
         public int SelectedWeaponID => selectedWeaponID.Value;
         public bool IsSprinting => isSprinting.Value;
@@ -63,6 +160,13 @@ namespace HunterVsHider.Player
 
             // Swap the placeholder capsule for the top-down character sprite.
             PlayerSpriteVisual.Ensure(gameObject);
+
+            if (IsOwner)
+            {
+                var requestedName = new FixedString32Bytes();
+                requestedName.CopyFromTruncated(PlayerProfile.Name);
+                SubmitNameServerRpc(requestedName);
+            }
 
             // Configure local camera follow
             if (IsLocalPlayer)

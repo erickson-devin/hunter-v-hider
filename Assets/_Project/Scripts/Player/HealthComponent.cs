@@ -51,10 +51,18 @@ namespace HunterVsHider.Player
         /// </summary>
         public static event Action<HealthComponent> OnAnyPlayerEliminatedServer;
 
+        /// <summary>
+        /// Server-only. Raised for every hit that landed: victim, damage actually taken, the attacker's
+        /// client id (null when there is none) and whether it was the killing blow. On a kill it runs before
+        /// OnAnyPlayerEliminatedServer, so scores are up to date when the match-end check runs.
+        /// </summary>
+        public static event Action<HealthComponent, float, ulong?, bool> OnAnyPlayerDamagedServer;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticState()
         {
             OnAnyPlayerEliminatedServer = null;
+            OnAnyPlayerDamagedServer = null;
         }
 
         // Local presentation state. Death arrives twice (the ClientRpc and the IsAlive change), so it must apply once.
@@ -118,7 +126,7 @@ namespace HunterVsHider.Player
         /// <summary>
         /// Applies damage directly on the server to CurrentHealth and triggers death if health reaches 0.
         /// </summary>
-        public void ApplyDamageServerSide(float amount)
+        public void ApplyDamageServerSide(float amount, ulong? attackerClientId = null)
         {
             if (!IsServer || !IsAlive.Value || amount <= 0f) return;
 
@@ -127,11 +135,15 @@ namespace HunterVsHider.Player
             var matchMgr = HunterVsHider.Managers.MatchManager.Instance;
             if (matchMgr != null && matchMgr.CurrentState != HunterVsHider.Managers.MatchState.CombatPhase) return;
 
-            float newHealth = Mathf.Max(0f, CurrentHealth.Value - amount);
+            float previousHealth = CurrentHealth.Value;
+            float newHealth = Mathf.Max(0f, previousHealth - amount);
             CurrentHealth.Value = newHealth;
             Debug.Log($"[DAMAGE APPLIED] Target current health: {CurrentHealth.Value} HP");
 
-            if (newHealth <= 0f && IsAlive.Value)
+            bool eliminated = newHealth <= 0f;
+            OnAnyPlayerDamagedServer?.Invoke(this, previousHealth - newHealth, attackerClientId, eliminated);
+
+            if (eliminated && IsAlive.Value)
             {
                 CurrentHealth.Value = 0f;
                 IsAlive.Value = false;
