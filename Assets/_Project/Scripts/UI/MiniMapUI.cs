@@ -20,7 +20,7 @@ namespace HunterVsHider.UI
     /// - Local Material Isolation: Unique runtime Material instance instantiated per client to prevent memory overwrites across joining ParrelSync clients.
     /// - Local Player Tracking: Crisp white directional arrow tracking character heading.
     /// - Strict Teammate Isolation: Does NOT render remote Police teammates on mini-map.
-    /// - Enemy Line-of-Sight Visibility Filtering: Red enemy blips only render if TargetVisibility.IsVisible == true.
+    /// - Enemy Line-of-Sight Visibility Filtering: Red enemy blips only render if PlayerVisibilityMarker.IsVisible == true.
     /// </summary>
     public class MiniMapUI : MonoBehaviour
     {
@@ -568,7 +568,7 @@ namespace HunterVsHider.UI
         /// <summary>
         /// Updates enemy markers in enemyIconsContainer.
         /// Strict Isolation: Remote Police teammates are NEVER rendered on the mini-map.
-        /// Enemy Visibility Filter: Only render enemy blips if TargetVisibility.IsVisible == true.
+        /// Enemy Visibility Filter: Only render enemy blips if PlayerVisibilityMarker.IsVisible == true.
         /// </summary>
         private void UpdateEnemyMarkers(PlayerNetworkState localPlayer, Vector3 center, float mapSize)
         {
@@ -604,7 +604,7 @@ namespace HunterVsHider.UI
                 marker.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -other.transform.eulerAngles.y);
 
                 // Line-of-Sight Visibility Filter
-                TargetVisibility targetVis = other.GetComponent<TargetVisibility>();
+                PlayerVisibilityMarker targetVis = other.GetComponent<PlayerVisibilityMarker>();
                 bool isVisible = targetVis != null && targetVis.IsVisible;
 
                 if (marker.rectTransform.gameObject.activeSelf != isVisible)

@@ -3,7 +3,6 @@ using UnityEngine;
 using HunterVsHider.Vision;
 using HunterVsHider.Player;
 using HunterVsHider.Managers;
-using FieldOfView = HunterVsHider.Vision.FieldOfView;
 
 namespace HunterVsHider.Editor
 {
@@ -30,12 +29,6 @@ namespace HunterVsHider.Editor
                 else
                 {
                     Debug.LogWarning("[Verification WARN] DynamicFOV not found directly in Player.prefab children.");
-                }
-
-                HunterVsHider.Vision.FieldOfView fovWrapper = playerPrefab.GetComponentInChildren<HunterVsHider.Vision.FieldOfView>(true);
-                if (fovWrapper != null)
-                {
-                    Debug.Log($"[Verification PASS] Found FieldOfView facade on Player.prefab (isVisionMaskSuppressed: {fovWrapper.isVisionMaskSuppressed}).");
                 }
             }
 

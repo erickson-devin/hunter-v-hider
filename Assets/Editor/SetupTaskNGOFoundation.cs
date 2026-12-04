@@ -134,12 +134,6 @@ public class SetupTaskNGOFoundation
                 Debug.Log("[SetupTaskNGOFoundation] Added NetworkManager component.");
             }
 
-            // Attach NetworkHUD for easy Play Mode controls & role testing
-            if (netManagerObj.GetComponent<NetworkHUD>() == null)
-            {
-                netManagerObj.AddComponent<NetworkHUD>();
-                sceneDirty = true;
-            }
 
             // Attach PlayerSpawnManager for safe spawn positions
             if (netManagerObj.GetComponent<PlayerSpawnManager>() == null)

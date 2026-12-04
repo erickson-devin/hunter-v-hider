@@ -4,7 +4,6 @@ using UnityEngine;
 using HunterVsHider.Weapons;
 using HunterVsHider.Player;
 using HunterVsHider.Vision;
-using FieldOfView = HunterVsHider.Vision.FieldOfView;
 
 namespace HunterVsHider.Editor
 {
@@ -93,9 +92,6 @@ namespace HunterVsHider.Editor
             GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(playerPrefabPath);
             if (playerPrefab != null)
             {
-                var fov = playerPrefab.GetComponent<HunterVsHider.Vision.FieldOfView>();
-                if (fov == null) fov = playerPrefab.AddComponent<HunterVsHider.Vision.FieldOfView>();
-
                 var pwm = playerPrefab.GetComponent<PlayerWeaponManager>();
                 if (pwm == null) pwm = playerPrefab.AddComponent<PlayerWeaponManager>();
 

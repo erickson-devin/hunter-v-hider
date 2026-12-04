@@ -124,26 +124,5 @@ namespace HunterVsHider.Player
             }
             return found;
         }
-
-        private void OnGUI()
-        {
-            if (!IsActive(out MatchManager mm, out ulong localClientId)) return;
-
-            int alarms = mm.CountTraps(localClientId, TrapType.Alarm);
-            int snares = mm.CountTraps(localClientId, TrapType.Snare);
-
-            GUI.backgroundColor = new Color(0.12f, 0.06f, 0.08f, 0.95f);
-            GUILayout.BeginArea(new Rect(20, Screen.height - 250, 380, 100), GUI.skin.box);
-
-            GUILayout.Label("<size=14><b>TRAPS</b></size>");
-            GUILayout.Label("<color=#FF8888><size=11>Aim with the cursor. Police cannot see traps until a snare is sprung.</size></color>");
-            GUILayout.Space(4);
-            GUILayout.Label($"<size=11>Tripwire <b>[Q]</b> {alarms}/{MatchManager.MaxAlarmsPerAssassin}    " +
-                            $"Snare <b>[E]</b> {snares}/{MatchManager.MaxSnaresPerAssassin}    " +
-                            $"Remove <b>[X]</b></size>");
-
-            GUILayout.EndArea();
-            GUI.backgroundColor = Color.white;
-        }
     }
 }

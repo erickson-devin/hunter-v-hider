@@ -265,7 +265,7 @@ namespace HunterVsHider.Player
 
         private void SetPlayerVisualsVisible(GameObject targetPlayer, bool isVisible)
         {
-            TargetVisibility targetVis = targetPlayer.GetComponent<TargetVisibility>();
+            PlayerVisibilityMarker targetVis = targetPlayer.GetComponent<PlayerVisibilityMarker>();
             if (targetVis != null)
             {
                 targetVis.IsVisible = isVisible;

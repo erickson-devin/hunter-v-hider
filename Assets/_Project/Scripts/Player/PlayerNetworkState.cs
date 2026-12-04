@@ -331,16 +331,6 @@ namespace HunterVsHider.Player
                         weaponManager.ResetAllWeaponStates();
                     }
 
-                    if (HunterVsHider.UI.PoliceBreachUI.Instance == null)
-                    {
-                        var breachUIObj = new GameObject("UI_PoliceBreach");
-                        breachUIObj.AddComponent<HunterVsHider.UI.PoliceBreachUI>();
-                    }
-                    else
-                    {
-                        HunterVsHider.UI.PoliceBreachUI.Instance.RefreshVisibility();
-                    }
-
                     ForceEnableAllPlayerRenderers();
                     Debug.Log($"[PlayerNetworkState] Police in PrepPhase -> Tactical follow camera attached to Police staging area with Breach Room selection.");
                 }

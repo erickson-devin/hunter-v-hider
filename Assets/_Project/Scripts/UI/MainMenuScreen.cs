@@ -320,14 +320,11 @@ namespace HunterVsHider.UI
         // ───────────────────────────── Legacy menus ─────────────────────────────
 
         /// <summary>
-        /// The scene still holds the two old menus. Their scripts hide themselves on waking; this is the
-        /// second lock, in case something re-enabled one before this screen started.
+        /// The scene still holds the old lobby canvas. Its script hides itself on waking; this is the
+        /// second lock, in case something re-enabled it before this screen started.
         /// </summary>
         private static void RetireLegacyMenus()
         {
-            var legacyMenu = FindAnyObjectByType<MainMenuUI>();
-            if (legacyMenu != null) legacyMenu.HideMainMenu();
-
             var legacyLobby = FindAnyObjectByType<RelayLobbyUI>();
             if (legacyLobby != null) legacyLobby.HideAllPanels();
         }

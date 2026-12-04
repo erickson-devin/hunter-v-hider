@@ -100,7 +100,7 @@ namespace HunterVsHider.Editor
             AssetDatabase.SaveAssets();
 
             Debug.Log("[Verification PASS] WeaponData_Pistol.asset verified with infinite reserve and full stats.");
-            Debug.Log("[Verification PASS] Application.runInBackground confirmed in MatchManager and GameManager.");
+            Debug.Log("[Verification PASS] Application.runInBackground confirmed in MatchManager.");
             Debug.Log("[Verification PASS] PlayerWeaponManager.ResetAllWeaponStates verified.");
             Debug.Log("==========================================================================");
             Debug.Log("[SetupTaskPistolAudioAndAmmoReset] ALL CHECKS & HOTFIXES VERIFIED SUCCESSFULLY!");

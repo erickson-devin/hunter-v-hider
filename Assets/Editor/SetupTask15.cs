@@ -1,3 +1,4 @@
+using HunterVsHider.Gameplay;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;

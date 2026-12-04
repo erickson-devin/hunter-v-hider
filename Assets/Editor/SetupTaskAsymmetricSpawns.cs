@@ -43,19 +43,6 @@ namespace HunterVsHider.Editor
                 Debug.Log("[SetupTaskAsymmetricSpawns] Created GridManager component in scene.");
             }
 
-            // 2. Verify / Setup PoliceBreachUI in Scene
-            var breachUI = Object.FindAnyObjectByType<PoliceBreachUI>();
-            if (breachUI == null)
-            {
-                var uiRoot = GameObject.Find("UI_PoliceBreach");
-                if (uiRoot == null)
-                {
-                    uiRoot = new GameObject("UI_PoliceBreach");
-                }
-                breachUI = uiRoot.AddComponent<PoliceBreachUI>();
-                Debug.Log("[SetupTaskAsymmetricSpawns] Created PoliceBreachUI component in scene.");
-            }
-
             // 3. Verify / Setup Player.prefab with AssassinPlacementController
             string prefabPath = "Assets/_Project/Prefabs/Player.prefab";
             GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);

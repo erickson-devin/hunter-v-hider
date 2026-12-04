@@ -82,47 +82,19 @@ namespace HunterVsHider.UI
 
         private void BuildUI()
         {
-            var canvasGo = new GameObject("Canvas_PrepTimer", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-            canvasGo.transform.SetParent(transform, false);
-            var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 400; // Below MatchResultsUI (500).
-            var scaler = canvasGo.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
-            root = canvasGo;
+            // Sort order 400: below MatchResultsUI (500).
+            Canvas canvas = UIKit.CreateCanvas("Canvas_PrepTimer", transform, 400, false);
+            root = canvas.gameObject;
 
-            var panelGo = new GameObject("Panel", typeof(RectTransform), typeof(Image));
-            panelGo.transform.SetParent(canvasGo.transform, false);
-            var panel = panelGo.GetComponent<Image>();
-            panel.color = new Color(0.06f, 0.07f, 0.09f, 0.85f);
-            panel.raycastTarget = false;
-            var panelRect = panel.rectTransform;
-            panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 1f);
-            panelRect.pivot = new Vector2(0.5f, 1f);
-            panelRect.anchoredPosition = new Vector2(0f, -24f);
-            panelRect.sizeDelta = new Vector2(320f, 120f);
+            Image panel = UIKit.CreatePanel("Panel", canvas.transform, new Color(0.06f, 0.07f, 0.09f, 0.85f), false);
+            UIKit.Place(panel, new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(320f, 120f));
 
-            headingText = CreateText("Heading", panelGo.transform, 24f, FontStyles.Bold, new Vector2(0f, 30f), new Vector2(300f, 36f));
+            headingText = UIKit.CreateText("Heading", panel.transform, string.Empty, 24f, TextAlignmentOptions.Center, FontStyles.Bold);
             headingText.color = new Color(0.8f, 0.8f, 0.8f);
-            timeText = CreateText("Time", panelGo.transform, 56f, FontStyles.Bold, new Vector2(0f, -16f), new Vector2(300f, 64f));
-        }
+            UIKit.PlaceCentred(headingText, UIKit.Centre, new Vector2(0f, 30f), new Vector2(300f, 36f));
 
-        private static TextMeshProUGUI CreateText(string name, Transform parent, float size, FontStyles style, Vector2 position, Vector2 dimensions)
-        {
-            var go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            var text = go.AddComponent<TextMeshProUGUI>();
-            if (TMP_Settings.defaultFontAsset != null) text.font = TMP_Settings.defaultFontAsset;
-            text.fontSize = size;
-            text.fontStyle = style;
-            text.alignment = TextAlignmentOptions.Center;
-            text.color = Color.white;
-            text.raycastTarget = false;
-            text.rectTransform.anchoredPosition = position;
-            text.rectTransform.sizeDelta = dimensions;
-            return text;
+            timeText = UIKit.CreateText("Time", panel.transform, string.Empty, 56f, TextAlignmentOptions.Center, FontStyles.Bold);
+            UIKit.PlaceCentred(timeText, UIKit.Centre, new Vector2(0f, -16f), new Vector2(300f, 64f));
         }
     }
 }
